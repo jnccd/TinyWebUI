@@ -48,8 +48,8 @@ export const toolOwner = (hub: McpHub | null | undefined) => (name: string | und
  * Server-level MCP guidance (call order, when to prefer one tool over
  * another) rides along after the harness block.
  */
-export function systemPartsFor({ cfg, tools, hub, summary }:
-  { cfg: Config; tools: ToolDef[]; hub: McpHub | null | undefined; summary: string | null }): SystemPart[] {
+export function systemPartsFor({ cfg, tools, mcpServers = null, hub, summary }:
+  { cfg: Config; tools: ToolDef[]; mcpServers?: string[] | null; hub: McpHub | null | undefined; summary: string | null }): SystemPart[] {
   const harness = harnessBlock({
     maxRounds: roundsOf(cfg), hasTools: tools.length > 0, timeZone: cfg.timezone, progress: cfg.progressUpdates === true,
     canAsk: tools.some((t) => t.function?.name === ASK_USER)
@@ -57,7 +57,7 @@ export function systemPartsFor({ cfg, tools, hub, summary }:
   return [
     { category: 'operator', text: cfg.systemPrompt },
     { category: 'harness', text: harness },
-    { category: 'mcp_instructions', text: hub?.instructionsBlock?.() ?? '' },
+    { category: 'mcp_instructions', text: hub?.instructionsBlock?.(mcpServers) ?? '' },
     { category: 'checkpoint', text: summary ? checkpointSection(summary) : '' }
   ];
 }
@@ -141,7 +141,7 @@ export interface AssistantRun {
  * Returns the model's final reply, if it gave one.
  */
 export async function runChat({
-  cfg, chatId, store, tools, hub, emit, signal, historyFromSeq = null, unattended = false,
+  cfg, chatId, store, tools, mcpServers = null, hub, emit, signal, historyFromSeq = null, unattended = false,
   // The catalog entry `cfg` was built from, recorded on each assistant round; null with no catalog.
   entryId = null,
   // (call) => Promise<'allow' | 'always' | 'deny'>. Asked for each call the
@@ -163,7 +163,7 @@ export async function runChat({
   // or its endpoint): compaction and the hard window fit under it.
   contextWindow = null
 }: {
-  cfg: Config; chatId: string; store: Store; tools: ToolDef[]; hub: McpHub; emit: Emit; signal?: AbortSignal; entryId?: string | null;
+  cfg: Config; chatId: string; store: Store; tools: ToolDef[]; mcpServers?: string[] | null; hub: McpHub; emit: Emit; signal?: AbortSignal; entryId?: string | null;
   historyFromSeq?: number | null; unattended?: boolean; approve?: Approve | null; hooks?: Hooks;
   takeInput?: (() => string[] | Promise<string[]>) | null; askUser?: ((request: AskRequest) => Promise<AskOutcome>) | null;
   workspaceAll?: boolean; roleApproval?: string;
@@ -207,7 +207,7 @@ export async function runChat({
   // counted in the provider's tokens through this chat's own scale.
   const scale = contextWindow ? calibration(rows, cfg.model, entryId ?? null) ?? 1 : 1;
   const assess = (candidate: MessageRow[], summary: string | null) =>
-    measureContext({ cfg, tools, hub, summary, rows: candidate, boundary: store.chats.byId(chatId)!.boundary_seq, scale, chatId });
+    measureContext({ cfg, tools, mcpServers, hub, summary, rows: candidate, boundary: store.chats.byId(chatId)!.boundary_seq, scale, chatId });
   const assessment = assess(rows, checkpoint()?.summary ?? null);
   const limits = fitToWindow(
     { threshold: cfg.compactThreshold || 0, maxHistory: cfg.maxHistoryTokens || 0, maxTokens: assessment.reply },
@@ -279,7 +279,7 @@ export async function runChat({
   // system bytes and a checkpoint only changes them when the window moves --
   // a cold request anyway. Kept apart so Statistics can say which part of the
   // system prompt costs what.
-  const systemParts = systemPartsFor({ cfg, tools, hub, summary: checkpoint()?.summary ?? null });
+  const systemParts = systemPartsFor({ cfg, tools, mcpServers, hub, summary: checkpoint()?.summary ?? null });
   cfg = withSystemParts(cfg, systemParts);
 
   const { working, epochIndex } = wireHistory(rows, store.chats.byId(chatId)!.boundary_seq);
@@ -406,11 +406,11 @@ function outputLimit(body: RequestBody): number | null {
   return limits.length ? Math.max(...limits) : null;
 }
 
-export function measureContext({ cfg, tools, hub, summary, rows, boundary, scale, chatId }: {
-  cfg: Config; tools: ToolDef[]; hub: McpHub | null; summary: string | null; rows: MessageRow[];
+export function measureContext({ cfg, tools, mcpServers = null, hub, summary, rows, boundary, scale, chatId }: {
+  cfg: Config; tools: ToolDef[]; mcpServers?: string[] | null; hub: McpHub | null; summary: string | null; rows: MessageRow[];
   boundary: number; scale: number; chatId?: string;
 }) {
-  const systemParts = systemPartsFor({ cfg, tools, hub, summary });
+  const systemParts = systemPartsFor({ cfg, tools, mcpServers, hub, summary });
   const { working, epochIndex } = wireHistory(rows, boundary);
   const requestCfg = withSystemParts(cfg, systemParts);
   const plan = { turn: working, tools, lastCall: false, epochIndex, chatId };

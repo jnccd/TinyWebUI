@@ -8,17 +8,18 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 
 /**
  * `header` is the identity header to record (lower case). `setup(server)` may
- * register more tools or resources on each session's McpServer. `port` brings
+ * register more tools or resources on each session's McpServer.
+ * `instructions` is the server's own guidance, sent on connect. `port` brings
  * a server back where a closed one was, as a restarted server would.
  * Returns { url, calls, requests, sessions, dropSession(id), close() }.
  */
-export async function startMcpHttpServer({ header = 'x-user', setup, port: wanted = 0 } = {}) {
+export async function startMcpHttpServer({ header = 'x-user', setup, instructions, port: wanted = 0 } = {}) {
   const calls = [];     // { tool, identity, sessionId }
   const requests = [];  // { method, identity, sessionId }
   const sessions = new Map(); // id -> transport
 
   const build = () => {
-    const server = new McpServer({ name: 'fixture', version: '1.0.0' });
+    const server = new McpServer({ name: 'fixture', version: '1.0.0' }, { instructions });
     server.registerTool('whoami', {
       description: 'Returns the identity this call arrived with.',
       annotations: { readOnlyHint: true, idempotentHint: true }

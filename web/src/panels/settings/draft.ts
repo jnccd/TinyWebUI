@@ -63,6 +63,8 @@ export type ModelDraft = {
   enabled: boolean, images: boolean, tools: boolean,
   /** Tokens, as typed; blank reads it from the endpoint. */
   contextWindow: string,
+  /** Carried through a save as it came: the page has no field for it yet, and dropping it would widen the model to every server. */
+  mcpServers: string[] | null,
   overrides: Record<string, string>,
   /** values: the word each level is sent as, '' for its own name. */
   thinking: { level: string, send: string, picks: string[], values: Record<string, string> }
@@ -101,6 +103,7 @@ export function modelDraft(m: Partial<ModelEntryView> = {}): ModelDraft {
     images: m.images ?? !(m.tags?.length && !m.tags.includes('vision')),
     tools: m.tools !== false,
     contextWindow: m.contextWindow ? String(m.contextWindow) : '',
+    mcpServers: Array.isArray(m.mcpServers) ? [...m.mcpServers] : null,
     overrides,
     // A model without thinking settings starts with Default ticked, so offering
     // a level keeps it; a saved fixed level (no choices) stays fixed.
@@ -201,6 +204,7 @@ function readModel(m: ModelDraft) {
   };
   if (!m.images) out.images = false;
   if (!m.tools) out.tools = false;
+  if (m.mcpServers) out.mcpServers = [...m.mcpServers];
   if (!m.enabled) out.enabled = false;
   const window = text(m.contextWindow).trim().replace(/[_,\s]/g, '');
   if (window) {
