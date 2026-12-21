@@ -2145,6 +2145,14 @@ dialog.viewer::backdrop { background: rgb(0 0 0 / 70%); }
 .viewer-doc { max-width: var(--measure); margin: 0 auto; padding: 1.5rem; }
 .viewer-text { margin: 0; padding: 1.25rem 1.5rem; font-family: var(--mono); font-size: var(--fs-small); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
 .viewer-note { margin: 0; padding: .625rem 1.5rem; border-bottom: 1px solid var(--line); color: var(--muted); font-size: var(--fs-meta); background: var(--raise); }
+.viewer-html-bar {
+  flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: .375rem .75rem;
+  padding: .5rem 1rem; border-bottom: 1px solid var(--line); background: var(--raise);
+  color: var(--muted); font-size: var(--fs-meta);
+}
+.viewer-html-bar .viewer-note { flex: 1 1 16rem; min-width: 0; padding: 0; border: 0; background: none; }
+.viewer-allow { display: inline-flex; align-items: center; gap: .375rem; color: var(--fg); font-size: var(--fs-meta); cursor: pointer; }
+.viewer-allow input { margin: 0; accent-color: var(--accent); }
 .viewer-msg { margin: 0; padding: 2rem 1.5rem; color: var(--muted); font-size: var(--fs-ui); }
 .viewer-msg[role="alert"] { color: var(--err); }
 /* Previous and next sit over the body's edges, clear of the header. */

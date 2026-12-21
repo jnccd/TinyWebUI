@@ -2,10 +2,10 @@
 /**
  * Images and files, opened over the app rather than in a new tab. An image
  * shows full size; a PDF in the browser's own viewer, framed; Markdown
- * rendered; an HTML output in a script-free sandbox with its source a click
- * away; anything else as the text extracted from it (what the model reads),
- * with the original a Download away. Arrow keys step through the other files
- * it was opened with.
+ * rendered; an HTML output in a sandbox with its source a click away and an
+ * opt-in for scripts and external resources; anything else as the text
+ * extracted from it (what the model reads), with the original a Download
+ * away. Arrow keys step through the other files it was opened with.
  */
 import { computed, ref, watch } from 'vue';
 import { api } from '../../core/api.ts';
@@ -22,7 +22,8 @@ const ext = computed(() => /\.[^.]+$/.exec(item.value.name.toLowerCase())?.[0] ?
 // bytes the model wrote, for when the page needs debugging.
 const html = computed(() => item.value.kind === 'output' && item.value.mime.toLowerCase().startsWith('text/html'));
 const showSource = ref(false);
-const preview = computed(() => item.value.kind === 'output' ? outputPreviewUrl(item.value.id) : '');
+const allowScripts = ref(false);
+const preview = computed(() => item.value.kind === 'output' ? outputPreviewUrl(item.value.id, allowScripts.value) : '');
 
 /** How the current item is drawn. */
 const mode = computed<'image' | 'pdf' | 'html' | 'markdown' | 'text'>(() => {
@@ -57,6 +58,7 @@ let request = 0;
 watch(item, async (it) => {
   error.value = '';
   showSource.value = false;
+  allowScripts.value = false;
   text.value = it.kind === 'text' ? it.text : '';
   if ((it.kind !== 'document' && it.kind !== 'output') || mode.value === 'pdf' || mode.value === 'image') return;
   const mine = ++request;
@@ -102,8 +104,20 @@ function onKey(e: KeyboardEvent) {
         <img v-if="mode === 'image'" :src="picture" :alt="item.name">
         <iframe v-else-if="mode === 'pdf'" :src="original" :title="item.name" />
         <template v-else-if="mode === 'html'">
-          <p class="viewer-note">Sandboxed preview. Scripts and external resources are blocked. Download the original to open the full page.</p>
-          <iframe :src="preview" :title="`${item.name} preview`" sandbox="" referrerpolicy="no-referrer" />
+          <div class="viewer-html-bar">
+            <p class="viewer-note">
+              {{ allowScripts
+                ? 'Sandboxed preview. Scripts and external resources are allowed; the page still has no access to TinyWebUI’s page or storage.'
+                : 'Sandboxed preview. Scripts and external resources are blocked; Download opens the full page.' }}
+            </p>
+            <label class="viewer-allow" title="Run the page’s scripts and load remote assets. It still runs in a sandbox without access to TinyWebUI.">
+              <input v-model="allowScripts" type="checkbox">
+              <span>Allow scripts and external resources</span>
+            </label>
+          </div>
+          <!-- Recreate the frame when the sandbox changes: changing src before
+               the sandbox attribute would load the new page under the old flags. -->
+          <iframe :key="allowScripts ? 'allow-scripts' : 'safe'" :src="preview" :title="`${item.name} preview`" :sandbox="allowScripts ? 'allow-scripts' : ''" referrerpolicy="no-referrer" />
         </template>
         <p v-else-if="error" class="viewer-msg" role="alert">{{ error }}</p>
         <p v-else-if="loading" class="viewer-msg">Loading…</p>

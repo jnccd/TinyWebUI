@@ -293,6 +293,17 @@ test('outputs are served so that nothing the model wrote runs on this origin', a
     assert.match(policy, /frame-ancestors 'self'/);
     assert.match(policy, /; sandbox$/);
     assert.equal(await preview.text(), '<script>alert(1)</script>', 'the bytes are the page, but the policy stops the script');
+
+    const allowed = await fetch(`${base}/api/outputs/${html.id}/raw?preview=1&allow=1`);
+    assert.equal(allowed.headers.get('content-type'), 'text/html; charset=utf-8');
+    const allowedPolicy = allowed.headers.get('content-security-policy')!;
+    assert.match(allowedPolicy, /script-src 'unsafe-inline' 'unsafe-eval' http: https: data: blob:/);
+    assert.match(allowedPolicy, /img-src http: https: data: blob:/);
+    assert.match(allowedPolicy, /connect-src http: https: ws: wss: data: blob:/);
+    assert.match(allowedPolicy, /frame-ancestors 'self'/);
+    assert.match(allowedPolicy, /; sandbox allow-scripts$/);
+    assert.equal(allowed.headers.get('x-frame-options'), 'SAMEORIGIN');
+    assert.equal(await allowed.text(), '<script>alert(1)</script>', 'still served as written; only the policy changed');
     assert.equal((await fetch(`${base}/api/outputs/${png.id}/raw?preview=1`)).status, 404, 'only HTML has a preview');
 
     const s = await fetch(`${base}/api/outputs/${svg.id}/raw`);
