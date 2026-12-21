@@ -20,7 +20,7 @@ import { harnessBlock, budgetFooter } from '../harness/prompt.ts';
 import { isOpenRouter, post, streamChunks, retryDelay, sleep, STREAM_RETRIES, StreamError } from '../harness/provider.ts';
 import { EVENT, type RetryInfo } from '../../shared/events.ts';
 import {
-  digest, planEpoch, applyEpoch, planWindow, windowRows, estimateTokens, estimateToolTokens, contextHistoryLimit
+  digest, planEpoch, applyEpoch, planWindow, windowRows, estimateTokens, estimateToolTokens, contextHistoryLimit, IMAGE_CHARS
 } from './compact.ts';
 
 /**
@@ -161,9 +161,10 @@ export async function runChat({
   const chat = store.chats.byId(chatId)!;
   const keepTurns = Math.max(1, cfg.keepTurns || 2);
 
-  // Compaction is decided once, here, before the first request of the turn --
-  // never between rounds. Within a turn the prefix may only grow, so a round
-  // can always read back what the previous round wrote to the cache.
+  // The epoch and hard window are decided once, here, before the first request
+  // of the turn, so the prefix stays stable for caching. A turn can still add
+  // more tool output in its many rounds than this budget anticipated; fitTurn
+  // below stubs older results only when the window would otherwise overflow.
   // A result stubbed for later turns only flips to its stub now, so this
   // request is cold from that message on whatever we do. An epoch opened now
   // rides on that miss for free instead of costing its own later.
@@ -242,6 +243,57 @@ export async function runChat({
   ];
   cfg = { ...cfg, systemPrompt: systemParts.map((p) => p.text).filter(Boolean).join('\n\n') };
 
+  /**
+   * A long agentic turn can add more tool output between rounds than the
+   * turn-start budget anticipated. Before each request, if the window is full,
+   * demote older tool results to their stubs -- artifacts stay, so
+   * expand_context can bring them back -- and update the messages in flight.
+   */
+  function fitTurn(messages: ChatMessage[], pictures: Picture[] | undefined) {
+    if (!(maxHistory > 0)) return;
+    const pictureTokens = Math.ceil(((pictures?.length ?? 0) * IMAGE_CHARS) / 4);
+    const allowed = maxHistory - pictureTokens;
+    if (estimateTokens(messages) <= allowed) return;
+
+    const rows = store.messages.list(chatId);
+    const byCall = new Map<string, MessageRow[]>();
+    for (const row of rows) {
+      if (row.role !== 'tool' || !row.tool_call_id || !row.artifact_id) continue;
+      const list = byCall.get(row.tool_call_id) ?? [];
+      list.push(row);
+      byCall.set(row.tool_call_id, list);
+    }
+    // Leave room for the next few rounds too, not just this request. The
+    // turn-start window cuts to half its budget; a tenth is enough here.
+    const target = Math.max(0, allowed - Math.min(8192, Math.floor(allowed * 0.1)));
+    let stubbed = 0;
+    for (const msg of messages) {
+      if (estimateTokens(messages) <= target) break;
+      if (msg.role !== 'tool' || typeof msg.content !== 'string') continue;
+      const row = byCall.get(msg.tool_call_id || '')?.find((r) => r.content === msg.content);
+      if (!row || !row.artifact_id) continue;
+      let stub = row.stub_text;
+      if (!stub) {
+        const artifact = store.messages.getArtifact(row.artifact_id, chatId);
+        if (!artifact) continue;
+        stub = digest(artifact);
+      }
+      if (stub.length >= msg.content.length) continue;
+      store.messages.setStub(row.id, stub);
+      msg.content = stub;
+      stubbed++;
+    }
+    if (stubbed) {
+      emit({
+        type: EVENT.NOTICE,
+        text: `Context filling up: ${stubbed} earlier tool result${stubbed === 1 ? '' : 's'} were compacted so the turn can continue. Use expand_context to read them again.`
+      });
+    }
+    if (estimateTokens(messages) > allowed) {
+      throw new Error('This turn is too large for the model’s context window, even after compacting tool output. Start a new chat or use a model with a larger context window.');
+    }
+  }
+
   // Index of the last message inside the frozen prefix, for the pinned
   // breakpoint. -1 before the first epoch, when there is nothing frozen yet.
   const boundarySeq = store.chats.byId(chatId)!.boundary_seq;
@@ -272,12 +324,15 @@ export async function runChat({
     signal,
     runtime: {
       onEvent: emit,
-      streamTurn: ({ messages, lastCall, pictures }) => streamTurn({
-        cfg, entryId, chatId, store, emit, signal, disabled, tools, epochIndex, messages, lastCall, pictures, stubSwap, plain: Boolean(assistant?.plain),
-        attributionContext: { systemParts, owner },
-        onCompletion: (id) => onCompletion?.(id ? { cfg, id } : null),
-        onSaved: (assistant, seq) => saved.push({ assistant, seq })
-      }),
+      streamTurn: ({ messages, lastCall, pictures }) => {
+        fitTurn(messages, pictures);
+        return streamTurn({
+          cfg, entryId, chatId, store, emit, signal, disabled, tools, epochIndex, messages, lastCall, pictures, stubSwap, plain: Boolean(assistant?.plain),
+          attributionContext: { systemParts, owner },
+          onCompletion: (id) => onCompletion?.(id ? { cfg, id } : null),
+          onSaved: (assistant, seq) => saved.push({ assistant, seq })
+        });
+      },
       executeToolBatch: tools_.execute,
       pendingInput: takeInput && (async () => (await takeInput()).map((content) => {
         const msg = { role: 'user' as const, content };
@@ -308,6 +363,7 @@ export async function runChat({
       && needsReply(String(draft.assistant.content ?? ''), saved.some((x) => x.assistant.tool_calls?.length))) {
     const replyRequest = [...repairToolHistory(load().map((r) => toWire(r))), { role: 'user' as const, content: REPLY_INSTRUCTION }];
     emit({ type: EVENT.REPLY });
+    fitTurn(replyRequest, undefined);
     const reply = await streamTurn({
       cfg, entryId, chatId, store, emit, signal, disabled, tools, epochIndex, messages: replyRequest, lastCall: true, stubSwap, plain: assistant.plain,
       attributionContext: { systemParts, owner },

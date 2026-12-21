@@ -476,6 +476,16 @@ export async function post(cfg: ProviderConfig, plan: RequestPlan, signal: Abort
 
     const text = await res.text();
 
+    // A context-length refusal also arrives as a 400, often on a request that
+    // happens to carry a tool screenshot. Check it before the image and knob
+    // fallbacks below: those would otherwise retry without the picture and hide
+    // what the provider actually said.
+    const contextProblem = res.status >= 400 && res.status < 500 && !TRANSIENT.has(res.status)
+      && /exceed[_ ]context|context[_ ]size|context length|maximum context|max context|context window|n_ctx|too many tokens|prompt is too long|tokens? .*exceed|exceed.*tokens?/i.test(text);
+    if (contextProblem) {
+      throw new Error(`The request is too large for the model's context window. Provider said: ${res.status} ${res.statusText}: ${text.slice(0, 500)}`);
+    }
+
     // A knob this endpoint refuses is not transient; dropping it is the fix.
     const culprit = res.status >= 400 && res.status < 500
       ? OPTIONAL.find((o) => !disabled.has(o.drop) && o.probe.test(text))

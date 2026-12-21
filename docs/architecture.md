@@ -29,9 +29,11 @@ browser ── page (Vue, web/) ──HTTP/SSE──▶ server (Node, server/) �
    the chat to `chat/runs.ts`, which keeps the turn running whether or not
    anyone is watching.
 2. `chat/llm.ts` builds what the model sees: the stored history, trimmed by
-   compaction, plus the system prompt, the folder's instructions and the
-   person's own. The model-facing core in `harness/` runs the loop: it calls
-   the provider, streams the reply, and runs tool calls through MCP.
+   compaction (and, between rounds of a long tool-heavy turn, older tool
+   results stubbed when the next request would otherwise overflow the window),
+   plus the system prompt, the folder's instructions and the person's own. The
+   model-facing core in `harness/` runs the loop: it calls the provider, streams
+   the reply, and runs tool calls through MCP.
 3. Every event is stored as it happens and also broadcast. A viewer that
    arrives late (a reload, a second tab) replays the turn from the start and
    then follows it live. The page turns events into the transcript with one

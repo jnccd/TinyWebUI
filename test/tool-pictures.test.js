@@ -141,8 +141,8 @@ test('a model that does not take pictures, or refused them, gets no tail', () =>
 
 /* ---------- 4. a whole turn, against a scripted provider ---------- */
 
-/** Plays back one reply per request; `refuse` answers 400 to any request carrying an image. */
-async function provider(replies, { refuse = false } = {}) {
+/** Plays back one reply per request; `refuse` answers 400 to images, `contextError` with a full window. */
+async function provider(replies, { refuse = false, contextError = false } = {}) {
   const seen = [];
   const srv = createServer((req, res) => {
     let raw = '';
@@ -150,11 +150,15 @@ async function provider(replies, { refuse = false } = {}) {
     req.on('end', () => {
       const body = JSON.parse(raw);
       seen.push(body);
+      if (contextError && imageParts(body).length) {
+        res.writeHead(400, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ error: { message: 'request (98049 tokens) exceeds the available context size (97280 tokens)' } }));
+      }
       if (refuse && imageParts(body).length) {
         res.writeHead(400, { 'content-type': 'application/json' });
         return res.end(JSON.stringify({ error: { message: 'image input is not supported by this model' } }));
       }
-      const answered = seen.filter((b) => !(refuse && imageParts(b).length)).length;
+      const answered = seen.filter((b) => !((refuse || contextError) && imageParts(b).length)).length;
       const reply = replies[Math.min(answered - 1, replies.length - 1)];
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       const delta = reply.call
@@ -217,6 +221,21 @@ test('a model whose entry takes no pictures is never sent one', async () => {
   finally { p.close(); }
   assert.equal(p.seen.length, 2);
   assert.ok(p.seen.every((b) => imageParts(b).length === 0));
+});
+
+test('a context-length refusal with a picture is reported as context, not as a missing image capability', async () => {
+  const p = await provider([{ call: true }, { text: 'done' }], { contextError: true });
+  const store = new Store(':memory:');
+  const chat = store.chats.create({ title: 't' });
+  store.messages.add(chat.id, { role: 'user', content: 'go' });
+  try {
+    await assert.rejects(
+      () => turn({ store, chatId: chat.id, baseUrl: p.baseUrl }),
+      /too large for the model's context window/
+    );
+  } finally { p.close(); }
+  assert.equal(p.seen.length, 2);
+  assert.ok(imageParts(p.seen[1]).length > 0, 'the request really did carry a picture');
 });
 
 test('a model that refuses pictures anyway answers without them, after one notice', async () => {
