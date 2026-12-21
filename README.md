@@ -40,6 +40,7 @@ This is [jnccd/TinyWebUI](https://github.com/jnccd/TinyWebUI), a personal fork o
 - **Context and generation statistics.** A context gauge in the composer opens a panel with used/free tokens, a breakdown of what fills the window, the last round's prompt-processing and generation token counts, time and speed, and averages across the chat. Timings are stored with the chat, so they survive reloads.
 - **Sandboxed HTML previews.** HTML files made with `create_file` open in the file viewer as a preview, with a source toggle and Download. Scripts and external resources are blocked by default; a per-file checkbox opts in while keeping the page in an opaque sandbox.
 - **A visible Steer button.** While a turn runs, typing turns the send arrow into a labelled **Steer** button for interjecting at the next safe point. With nothing typed it remains **Stop**; Alt+Enter still holds a message for later.
+- **Usernames for local accounts.** Local accounts can set a username, which appears in the sidebar and people lists instead of their email. Sign-in still uses the email; gateway and OIDC names stay with the provider.
 
 Everything else follows upstream. The upstream documentation below still applies unless noted.
 
