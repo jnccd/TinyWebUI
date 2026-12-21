@@ -65,7 +65,7 @@ export async function writeTitle({ cfg, source, signal, emit, onUsage }: {
   // Operator extras meant for the chat (forced tools, a response format) must
   // not leak into a request that may only return a line of prose.
   for (const k of ['tools', 'tool_choice', 'parallel_tool_calls', 'response_format']) delete extraBody[k];
-  const titleCfg = { ...cfg, systemPrompt: TITLE_PROMPT, maxTokens: TITLE_TOKENS, cache: false, extraBody, thinkingLevel: null };
+  const titleCfg = { ...cfg, systemPrompt: TITLE_PROMPT, maxTokens: TITLE_TOKENS, cache: false, extraBody, thinkingLevel: null, reasoningControl: false };
   const excerpt = source.length > SOURCE_CHARS ? `${source.slice(0, SOURCE_CHARS)} […]` : source;
   const res = await post(titleCfg, { turn: [{ role: 'user', content: excerpt }], tools: [], lastCall: true, epochIndex: -1 },
     signal, new Set(), emit);

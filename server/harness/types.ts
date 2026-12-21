@@ -105,6 +105,8 @@ export interface ProviderConfig {
   thinkingSend?: ThinkingSend;
   /** The word sent for this turn's level in place of its own name (a model's thinking.values), as is. */
   thinkingValue?: string | null;
+  /** Arm llama.cpp's reasoning control so the in-progress thought can be ended. */
+  reasoningControl?: boolean;
   /** Whether this turn's model takes pictures. Unset means it is not known to refuse them. */
   images?: boolean;
   temperature?: number | null;
@@ -122,6 +124,7 @@ export interface RequestBody {
   stream_options?: { include_usage: boolean };
   temperature?: number;
   max_tokens?: number;
+  reasoning_control?: boolean;
   tools?: ToolDef[];
   tool_choice?: 'none';
   [key: string]: unknown;
@@ -161,6 +164,8 @@ export interface UpstreamTimings {
 
 /** One parsed `data:` line of the completion stream. */
 export interface Chunk {
+  /** The provider's completion id; llama.cpp's reasoning control targets it. */
+  id?: string;
   usage?: Usage;
   provider?: string;
   error?: { message?: string };

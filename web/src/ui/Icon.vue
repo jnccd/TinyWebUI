@@ -79,6 +79,7 @@ const ICONS: Record<string, Glyph> = {
   // Composer
   send: { line: [p('M12 19.5v-14'), p('m6 11 6-6 6 6')] },
   stop: { solid: [rect(6.5, 6.5, 11, 11, 3)] },
+  skip: { line: [p('M5 6.75v10.5L11.75 12Z'), p('M17.25 6.75v10.5')] },
   plus: { line: [p('M12 4.5v15M4.5 12h15')] },
   sliders: { line: [p('M3.5 7h3m5 0h9M3.5 17h9m5 0h3M11.5 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M17.5 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0')] },
   paperclip: { line: [p('M20 11.5 12.4 19a5 5 0 0 1-7.1-7.1l8-8a3.4 3.4 0 0 1 4.8 4.8l-8 8a1.7 1.7 0 0 1-2.4-2.4L15 7')] },

@@ -10,7 +10,7 @@ export const EVENT = Object.freeze({
   USER: 'user',                     // a user message the run added (queued follow-up, steering)
   QUEUE: 'queue',                   // what is waiting to be sent into this chat
   NEXT_RUN: 'next_run',             // a queued follow-up is starting as a new run
-  REASONING: 'reasoning',           // a chunk of the model's thinking
+  REASONING: 'reasoning',           // a chunk of the model's thinking; skip: true when it can be ended
   TEXT: 'text',                     // a chunk of the model's answer
   REPLY: 'reply',                   // the assistant's message to the person starts; what came before was its work
   REACTION: 'reaction',             // a reaction was set on a message (the assistant chat)

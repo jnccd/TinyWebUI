@@ -417,6 +417,13 @@ export const useChat = defineStore('chat', () => {
     try { await api.post(`/api/chats/${chatId.value}/stop`); } catch (err) { addError(`couldn't stop: ${err.message}`); }
   }
 
+  /** Ends the model's current reasoning block, so its answer starts now. */
+  async function skipReasoning() {
+    if (!chatId.value) return;
+    try { await api.post(`/api/chats/${chatId.value}/skip-reasoning`); }
+    catch (err) { addError(`couldn't skip reasoning: ${err.message}`); }
+  }
+
   /* ---------- queued and held input ---------- */
 
   /** Sends what is typed into the running turn instead of starting a new one. */
@@ -686,7 +693,7 @@ export const useChat = defineStore('chat', () => {
   return {
     kind, messenger, assistantId, replyTo, react,
     model, busy, loading, draft, draftFolder, focusTick, chatId, empty, heldHere,
-    addError, newChat, openChat, send, stop, queueInput, holdInput, dropHeld, sendHeld, removeQueued,
+    addError, newChat, openChat, send, stop, skipReasoning, queueInput, holdInput, dropHeld, sendHeld, removeQueued,
     approve, answer, rewind, failedQuestion, retryFailed, init, start,
     action, askAction, cancelAction, confirmAction, editing, beginEdit
   };

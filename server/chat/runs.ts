@@ -8,6 +8,7 @@ import { EVENT, ERROR_KIND } from '../../shared/events.ts';
 import { ConnectionError } from '../harness/provider.ts';
 import { AUX_KIND, CORPUS, type Store } from '../store/index.ts';
 import { titleSource, writeTitle } from '../harness/title.ts';
+import { localInferenceEndpoint, reasoningControlSupported, skipReasoning as skipProviderReasoning } from '../harness/reasoning_control.ts';
 import type { ChatRow, QuestionStatus } from '../store/chats.ts';
 import type { UserRole } from '../store/users.ts';
 import type { Config } from '../config/config.ts';
@@ -49,6 +50,8 @@ export interface Run {
   question: PendingQuestion | null;
   unattended: boolean;
   emit: Emit;
+  /** The completion id and endpoint currently streaming, for llama.cpp's Skip reasoning. */
+  completion: { cfg: Config; id: string } | null;
 }
 
 export interface RunOptions {
@@ -147,7 +150,8 @@ export function createRuns(app: RunsApp) {
       // The ask_user question waiting on the user: { id, settle }, or null.
       question: null,
       unattended,
-      emit
+      emit,
+      completion: null
     };
     runs.set(chat.id, run);
     // A stop settles every open question as "no", so the loop can unwind
@@ -256,6 +260,13 @@ export function createRuns(app: RunsApp) {
           // Whether tools' pictures may reach this model; a model that turns out to refuse them anyway is handled in post().
           images: takesImages(entry) };
         titleCfg = base;
+        // Probe once per local llama.cpp-looking connection: its control route
+        // makes the in-progress reasoning skippable, and only then is the flag
+        // sent. A GGUF model name or a llama.cpp-named connection is the signal
+        // available before any request; a generic local server is left alone.
+        const llamaCpp = localInferenceEndpoint(base.baseUrl)
+          && [base.model, entry?.id, entry?.label, entry?.connector].some((v) => typeof v === 'string' && /\.gguf\b|llama/i.test(v));
+        if (llamaCpp && await reasoningControlSupported(base)) base.reasoningControl = true;
         // Read now, not from the row the run started with: a chat moved into a
         // folder, or a folder's prompt edited, counts from the next turn on.
         // The folder's comes last, as the most specific of the three.
@@ -279,6 +290,7 @@ export function createRuns(app: RunsApp) {
         await runChat({
           cfg, entryId: entry?.id ?? null, chatId: chat.id, store, tools: offered, hub: app.hub, emit, signal: run.ac.signal, historyFromSeq, unattended, approve, takeInput, askUser,
           contextWindow: entry?.contextWindow ?? null,
+          onCompletion: (completion) => { run.completion = completion; },
           assistant: assistant && {
             policy: approvalPolicy(assistant.approval, app.hub), screenshots: assistant.screenshots, plain: assistant.plain,
             replyPass: assistant.replyPass, persona: assistant.memory === 'own' ? assistant.id : null
@@ -289,6 +301,7 @@ export function createRuns(app: RunsApp) {
           : err instanceof ConnectionError ? { type: EVENT.ERROR, error: err.message, detail: err.detail, kind: ERROR_KIND.CONNECTION }
             : { type: EVENT.ERROR, error: err.message });
       } finally {
+        run.completion = null;
         // Now that the answer is in the store, the title can use it. A title
         // still on its way gets a moment to land in this stream; never after a
         // stop, which should end at once. Later, the sidebar's poll picks it up.
@@ -335,6 +348,14 @@ export function createRuns(app: RunsApp) {
     return run;
   }
 
+  /** Ends the active completion's reasoning block, when one is armed and still running. */
+  async function skipReasoning(chatId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+    const run = runs.get(chatId);
+    const active = run?.completion;
+    if (!run || run.done || !active) return { ok: false, error: 'No reasoning is being generated right now.' };
+    return skipProviderReasoning(active.cfg, active.id);
+  }
+
   /** Points one response at a run: the backlog from `from`, then the live rest. */
   function attach(run: Run, res: ServerResponse, from: number) {
     res.writeHead(200, {
@@ -352,5 +373,5 @@ export function createRuns(app: RunsApp) {
     return undefined;
   }
 
-  return { get, isRunning, start, attach, announceQueue };
+  return { get, isRunning, start, attach, announceQueue, skipReasoning };
 }

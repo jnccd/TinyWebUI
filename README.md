@@ -42,6 +42,7 @@ This is [jnccd/TinyWebUI](https://github.com/jnccd/TinyWebUI), a personal fork o
 - **A visible Steer button.** While a turn runs, typing turns the send arrow into a labelled **Steer** button for interjecting at the next safe point. With nothing typed it remains **Stop**; Alt+Enter still holds a message for later.
 - **Usernames for local accounts.** Local accounts can set a username, which appears in the sidebar and people lists instead of their email. Sign-in still uses the email; gateway and OIDC names stay with the provider.
 - **Titles from the first answer.** Automatic chat titles are now requested after the first response, from your request and the answer, so retrieved details can shape the name. It is still one short extra request per new chat.
+- **Skip reasoning on llama.cpp.** While a local llama.cpp model is still thinking, a Skip reasoning button beside Stop uses its control route to end the thought and let the answer start. It appears only where that route was found.
 
 Everything else follows upstream. The upstream documentation below still applies unless noted.
 

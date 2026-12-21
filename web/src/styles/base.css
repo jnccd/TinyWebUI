@@ -1437,7 +1437,7 @@ footer { padding: .25rem 1rem 1rem; }
 /* A thumb needs more than a mouse: the bar's buttons grow to a full tap target. */
 @media (pointer: coarse) {
   .composer .composer-bar > button { height: 2.75rem; }
-  .composer .composer-bar > .composer-attach, .composer .composer-bar > .composer-send, .composer .composer-bar > .composer-context { width: 2.75rem; }
+  .composer .composer-bar > .composer-attach, .composer .composer-bar > .composer-skip, .composer .composer-bar > .composer-send, .composer .composer-bar > .composer-context { width: 2.75rem; }
   .viewer-tabs button { min-height: 2.25rem; }
 }
 .composer-model.model-chip {
@@ -1461,6 +1461,14 @@ footer { padding: .25rem 1rem 1rem; }
   background: var(--panel); color: var(--fg); font: 600 .5rem/1 var(--sans); font-variant-numeric: tabular-nums;
 }
 .composer-send { width: 2.125rem; min-width: 0; padding: 0; border-radius: var(--r-pill); }
+/* A llama.cpp endpoint can end its current thought early; this sits just left
+   of Stop (or Steer) while the thought is open. */
+.composer-skip {
+  width: 2.125rem; min-width: 0; padding: 0; border-radius: var(--r-pill);
+  background: var(--raise); border: 1px solid var(--line); color: var(--fg);
+}
+.composer-skip:hover { background: var(--accent-soft); }
+.composer-skip:disabled { opacity: .5; }
 /* With text typed into a running turn the arrow becomes the named action, so
    steering is visible while the primary slot still doubles as Stop when empty. */
 .composer .composer-bar > .composer-send.steer {
@@ -1507,11 +1515,11 @@ main.empty-chat footer { padding-top: 0; }
 
 /* Icon-only buttons centre their glyph on both axes; a block SVG in a plain
    button otherwise sits at the left edge. */
-.composer-send, .composer-attach, .icon-btn {
+.composer-send, .composer-skip, .composer-attach, .icon-btn {
   display: inline-flex; align-items: center; justify-content: center;
   padding: 0; line-height: 0; flex-shrink: 0;
 }
-.composer-send .ic { width: 1.25rem; height: 1.25rem; }
+.composer-send .ic, .composer-skip .ic { width: 1.25rem; height: 1.25rem; }
 .composer-bar { min-height: 2.125rem; }
 .nav-item > span { line-height: 1.2; }
 
@@ -2228,7 +2236,7 @@ button.folder-chat:active:not(:disabled) { transform: none; }
   .brand { height: 2.75rem; }
   #menu { top: .125rem; left: .25rem; }
   main .panel-head, #shell.side-collapsed main .panel-head { padding-left: 3.25rem; }
-  .composer .composer-bar > .composer-attach, .composer .composer-bar > .composer-send { width: 2.75rem; height: 2.75rem; }
+  .composer .composer-bar > .composer-attach, .composer .composer-bar > .composer-skip, .composer .composer-bar > .composer-send { width: 2.75rem; height: 2.75rem; }
   /* A tool or server switch: the box stays small, the label around it takes the tap. */
   label.tgl { padding: .75rem; margin: -.75rem; }
   label.tgl input { width: 1.25rem; height: 1.25rem; }

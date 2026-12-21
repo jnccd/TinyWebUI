@@ -81,7 +81,7 @@ export async function summarize({ cfg, source, signal, emit, onUsage }: {
   // No thinking level: condensing text the model already has gains nothing from
   // it, and reasoning spends the summary's own token budget.
   const summaryCfg = { ...cfg, systemPrompt: CHECKPOINT_PROMPT, maxTokens: cfg.compactionMaxTokens || 8192,
-    cache: false, extraBody, thinkingLevel: null };
+    cache: false, extraBody, thinkingLevel: null, reasoningControl: false };
   const res = await post(summaryCfg, { turn: [{ role: 'user', content: source }], tools: [], lastCall: true, epochIndex: -1 },
     signal, new Set(), emit);
   let text = '';

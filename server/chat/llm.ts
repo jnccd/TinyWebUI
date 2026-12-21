@@ -109,12 +109,16 @@ export async function runChat({
   assistant = null,
   // The model's own context window (from discovery or the catalog): history is
   // capped to what remains after the prompt, tools and the output reservation.
-  contextWindow = null
+  contextWindow = null,
+  // The provider completion currently streaming, for llama.cpp's reasoning
+  // control: set once its id arrives and cleared when that round is over.
+  onCompletion = null
 }: {
   cfg: Config; chatId: string; store: Store; tools: ToolDef[]; hub: McpHub; emit: Emit; signal?: AbortSignal; entryId?: string | null;
   historyFromSeq?: number | null; unattended?: boolean; approve?: Approve | null; hooks?: Hooks; contextWindow?: number | null;
   takeInput?: (() => string[] | Promise<string[]>) | null; askUser?: ((request: AskRequest) => Promise<AskOutcome>) | null;
   assistant?: AssistantRun | null;
+  onCompletion?: ((active: { cfg: Config; id: string } | null) => void) | null;
 }): Promise<(AssistantMessage | NewMessage)[]> {
   const maxRounds = Math.max(1, cfg.maxToolRounds || 12);
   const operatorPrompt = cfg.systemPrompt;
@@ -271,6 +275,7 @@ export async function runChat({
       streamTurn: ({ messages, lastCall, pictures }) => streamTurn({
         cfg, entryId, chatId, store, emit, signal, disabled, tools, epochIndex, messages, lastCall, pictures, stubSwap, plain: Boolean(assistant?.plain),
         attributionContext: { systemParts, owner },
+        onCompletion: (id) => onCompletion?.(id ? { cfg, id } : null),
         onSaved: (assistant, seq) => saved.push({ assistant, seq })
       }),
       executeToolBatch: tools_.execute,
@@ -306,6 +311,7 @@ export async function runChat({
     const reply = await streamTurn({
       cfg, entryId, chatId, store, emit, signal, disabled, tools, epochIndex, messages: replyRequest, lastCall: true, stubSwap, plain: assistant.plain,
       attributionContext: { systemParts, owner },
+      onCompletion: (id) => onCompletion?.(id ? { cfg, id } : null),
       onSaved: (a, seq) => saved.push({ assistant: a, seq })
     });
     appended.push(reply);
@@ -394,14 +400,14 @@ export function prefixFingerprint(body: Pick<RequestBody, 'tools' | 'messages'>,
   return { tools, chain, matched, previous: previous ? previous.length : null };
 }
 
-async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled, tools, epochIndex, messages, lastCall, pictures, stubSwap, attributionContext, onSaved, plain = false }: {
+async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled, tools, epochIndex, messages, lastCall, pictures, stubSwap, attributionContext, onCompletion, onSaved, plain = false }: {
   // plain: the assistant chat's, whose text never carries an em dash (noEmDash).
   plain?: boolean;
   cfg: Config; entryId: string | null; chatId: string; store: Store; emit: Emit; signal?: AbortSignal; disabled: Set<string>; tools: ToolDef[];
   epochIndex: number; messages: ChatMessage[]; lastCall: boolean; stubSwap: boolean;
   // The newest pictures tools made this run; the reply pass sends none, since it only writes text.
   pictures?: Picture[];
-  attributionContext: Parameters<typeof attributeRequest>[1]; onSaved?: (assistant: AssistantMessage, seq: number) => void;
+  attributionContext: Parameters<typeof attributeRequest>[1]; onCompletion?: (id: string | null) => void; onSaved?: (assistant: AssistantMessage, seq: number) => void;
 }): Promise<AssistantMessage> {
   let input: InputEstimate | undefined;
   let prefix: PrefixFingerprint | undefined;
@@ -432,6 +438,7 @@ async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled,
   // indistinguishable from a prefix bug unless the provider is on the record.
   let provider: string | null;
   let finishReason: string | null;
+  let completionId: string | null = null;
 
   // post() retries until the first byte. This covers what happens after it:
   // a stream that breaks or reports an upstream error part-way. The round is
@@ -439,13 +446,18 @@ async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled,
   // tool call has run nothing and is simply discarded -- and never stored.
   for (let attempt = 0; ; attempt++) {
     content = ''; reasoning = ''; reasoningDetails = []; toolCalls = [];
-    usage = null; provider = null; finishReason = null;
+    usage = null; provider = null; finishReason = null; completionId = null;
+    onCompletion?.(null);
     startedAt = 0; firstTokenAt = 0; finishedAt = 0; serverTimings = null;
     const dashes = plain ? emDashFilter() : null;
     // post() has already spent its own retries on anything before the stream.
     const res = await request();
     try {
       for await (const chunk of streamChunks(res)) {
+        if (chunk.id && !completionId) {
+          completionId = chunk.id;
+          onCompletion?.(completionId);
+        }
         if (chunk.usage) usage = chunk.usage;
         if (chunk.provider) provider = chunk.provider;
         if (chunk.timings && typeof chunk.timings === 'object') serverTimings = chunk.timings;
@@ -464,7 +476,7 @@ async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled,
         if (!firstTokenAt && (think || delta.content || delta.tool_calls?.length || delta.reasoning_details?.length)) firstTokenAt = Date.now();
         if (think) {
           reasoning += think;
-          emit({ type: EVENT.REASONING, delta: think });
+          emit({ type: EVENT.REASONING, delta: think, ...(cfg.reasoningControl && completionId ? { skip: true } : {}) });
         }
         // Structured form, which has to be echoed back verbatim or providers reject
         // the follow-up request that carries tool results.
@@ -566,6 +578,7 @@ async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled,
   const seq = store.messages.add(chatId, assistant);
   onSaved?.(assistant, seq);
   if (usage) emit({ type: EVENT.USAGE, usage: assistant.usage });
+  onCompletion?.(null);
   return assistant;
 }
 

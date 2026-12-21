@@ -295,6 +295,12 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
       return json(res, removed ? 200 : 409, removed ? { ok: true } : { error: 'already delivered' });
     } },
 
+    { method: 'POST', path: /^\/api\/chats\/([\w.-]+)\/skip-reasoning$/, feature: F, handle: async ({ res, auth, params: [chatId] }) => {
+      if (!store.chats.get(chatId, auth.userId)) return noChat(res);
+      const result = await runs.skipReasoning(chatId);
+      return result.ok ? json(res, 200, { ok: true }) : json(res, 409, { error: result.error });
+    } },
+
     { method: 'POST', path: /^\/api\/chats\/([\w.-]+)\/stop$/, feature: F, handle: ({ res, auth, params: [chatId] }) => {
       if (!store.chats.get(chatId, auth.userId)) return noChat(res);
       runs.get(chatId)?.ac.abort();

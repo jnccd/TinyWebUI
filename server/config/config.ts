@@ -121,6 +121,8 @@ export interface Config {
   thinkingLevel?: ThinkingLevel | null;
   thinkingSend?: ThinkingSend;
   thinkingValue?: string | null;
+  /** Per turn too: arm llama.cpp's reasoning control when its endpoint supports it. */
+  reasoningControl?: boolean;
   /** Per turn too: whether the turn's model takes pictures (takesImages), so tools' pictures may reach it. */
   images?: boolean;
 }

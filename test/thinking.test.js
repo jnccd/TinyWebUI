@@ -36,6 +36,11 @@ test('each endpoint gets the level in the field it reads', () => {
   assert.equal(refused.reasoning_effort, undefined, 'a refused field stays dropped');
 });
 
+test('reasoning control is sent only when the endpoint was detected', () => {
+  assert.equal(body({ baseUrl: 'http://127.0.0.1:8080', reasoningControl: true }).reasoning_control, true);
+  assert.equal(body({ baseUrl: 'http://127.0.0.1:8080' }).reasoning_control, undefined);
+});
+
 test('the wider scale, and a model\'s own word for a level, reach the API as is', () => {
   // minimal, xhigh and max go by their own names wherever a word is sent.
   for (const level of ['minimal', 'xhigh', 'max']) {

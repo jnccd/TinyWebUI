@@ -42,7 +42,7 @@ export type ToolStep = {
   startedAt: number | null, endedAt: number | null
 };
 export type Entry =
-  | { kind: 'reasoning', id: string, text: string, startedAt: number | null, endedAt: number | null }
+  | { kind: 'reasoning', id: string, text: string, startedAt: number | null, endedAt: number | null, skip?: boolean }
   | ToolStep
   | { kind: 'note', id: string, text: string }
   | { kind: 'usage', id: string, raw: RawUsage };
@@ -263,6 +263,7 @@ const HANDLERS: Record<EventType, Handler> = {
       m.thought = { kind: 'reasoning', id: nextId(m, 'r'), text: '', startedAt: m.replaying ? null : now, endedAt: null };
       turn.activity.push(m.thought);
     }
+    if (ev.skip) m.thought.skip = true;
     m.thought.text += ev.delta ?? '';
     if (!turn.answer) turn.status = 'Thinking…';
   },

@@ -334,6 +334,9 @@ export function buildBody(cfg: ProviderConfig, { turn, tools, lastCall, epochInd
   // the provider's default instead of ours.
   if (cfg.temperature != null) body.temperature = cfg.temperature;
   if (cfg.maxTokens != null) body.max_tokens = cfg.maxTokens;
+  // llama.cpp's opt-in for ending a running thought; only a detected endpoint
+  // gets it, so a strict provider never sees an unknown field.
+  if (cfg.reasoningControl) body.reasoning_control = true;
   if (cfg.thinkingLevel && !disabled.has('thinking')) applyThinking(body, cfg, cfg.thinkingLevel);
   if (tools.length) {
     // The tool block stays in the request even on the final pass: dropping it
