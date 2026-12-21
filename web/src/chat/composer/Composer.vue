@@ -1,9 +1,9 @@
 <script setup lang="ts">
 /**
- * The message box. While a turn runs, send becomes stop -- unless something
- * is typed, which the arrow then queues into the turn (Enter steers it,
- * Alt+Enter holds it for later). Staged files sit inside the box, above the
- * text, so what goes with the message is read with it.
+ * The message box. While a turn runs, the arrow is Stop until something is
+ * typed; then it becomes a Steer button that injects the text at the next safe
+ * point (Enter steers too, Alt+Enter holds it for later). Staged files sit
+ * inside the box, above the text, so what goes with the message is read with it.
  */
 import { useAssistant } from '../../stores/assistant.ts';
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
@@ -26,9 +26,10 @@ const bar = ref<InstanceType<typeof ComposerBar>>();
 const attachments = useAttachments();
 
 const stop = computed(() => chat.busy && !chat.draft.trim());
+const steering = computed(() => chat.busy && Boolean(chat.draft.trim()));
 // Nothing typed and nothing attached: the arrow has nothing to send, and says so by greying out.
 const nothing = computed(() => !chat.busy && !chat.draft.trim() && !attachments.pending.length);
-const sendLabel = computed(() => (stop.value ? 'Stop' : chat.busy ? 'Queue message (Alt+Enter: hold for later)' : 'Send'));
+const sendLabel = computed(() => (stop.value ? 'Stop' : steering.value ? 'Steer the current turn' : 'Send'));
 
 function autosize() {
   const el = input.value;
@@ -59,9 +60,10 @@ onMounted(() => { if (!ui.narrow) input.value?.focus(); });
     <textarea id="input" ref="input" v-model="chat.draft" class="composer-input" rows="1" aria-label="Message"
               :placeholder="chat.busy ? 'Add a message to this turn…' : chat.messenger ? `Message ${assistants.name}…` : 'Ask anything…'" @keydown="onKey" @paste="bar?.onPaste($event)" />
     <ComposerBar ref="bar" :centred="chat.empty">
-      <button id="send" class="primary composer-send" type="submit" :class="{ stop }" :disabled="nothing" :aria-label="sendLabel"
-              :title="chat.busy && !stop ? 'Enter: next step · Alt+Enter: hold for later' : ''">
+      <button id="send" class="primary composer-send" type="submit" :class="{ stop, steer: steering }" :disabled="nothing" :aria-label="sendLabel"
+              :title="steering ? 'Steer the current turn (Alt+Enter: hold for later)' : ''">
         <Icon :name="stop ? 'stop' : 'send'" />
+        <span v-if="steering" class="send-label">Steer</span>
       </button>
     </ComposerBar>
   </form>

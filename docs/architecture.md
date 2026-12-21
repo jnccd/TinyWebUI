@@ -261,7 +261,9 @@ not part of `npm test`; run it before shipping a change to the page.
 - **One control per job in the composer:** the paperclip attaches (files,
   images, a photo, files from earlier chats), Tools switches what the model
   may use and says how many are on, and the chip picks the model. One `+`
-  holding all of it hid the tools behind the attachments.
+  holding all of it hid the tools behind the attachments. The send arrow is
+  Stop while a turn runs and nothing is typed; once there is text it becomes
+  a labelled Steer button, so interjecting is not hidden behind a tooltip.
 
 - **One header per panel, and only a header:** the title, sub-page tabs where a
   page has them, a save status and the close ×. The title matches the panel's
