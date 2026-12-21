@@ -44,9 +44,9 @@ test('code values are in effect and reported as locked', async () => {
 
 test('a locked key cannot be saved; an unlocked one lives in memory', async () => {
   assert.equal((await post('/api/config', { model: 'other' })).status, 409);
-  const ok = await post('/api/config', { keepTurns: 5 });
+  const ok = await post('/api/config', { compactionTargetPercent: 40 });
   assert.equal(ok.status, 200);
-  assert.equal(ok.body.keepTurns, 5);
+  assert.equal(ok.body.compactionTargetPercent, 40);
   assert.equal(ok.body.model, 'code-model');
   assert.equal(existsSync(process.env.TINYWEBUI_CONFIG), false, 'no config file written');
 });

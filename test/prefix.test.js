@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { prefixFingerprint } from '../server/chat/llm.ts';
+import { prefixFingerprint, promptScale } from '../server/chat/llm.ts';
 
 const sys = { role: 'system', content: 'sys' };
 const u = { role: 'user', content: 'hi' };
@@ -28,18 +28,22 @@ test('a changed tool block breaks the match from the start', () => {
   assert.notEqual(next.tools, first.tools);
 });
 
-test('a stub first sent whole last turn marks this turn cold', async () => {
-  const { swapsStubThisTurn } = await import('../server/chat/llm.ts');
-  const big = 'x'.repeat(40000);
-  const rows = [
-    { role: 'user' },
-    { role: 'tool', content: big, stub_text: 'stub' },
-    { role: 'user' }
-  ];
-  assert.equal(swapsStubThisTurn(rows, { maxTurnChars: 120000 }), true);
-  // Past the turn cap it was a stub all along: nothing changes.
-  assert.equal(swapsStubThisTurn(rows, { maxTurnChars: 30000 }), false);
-  assert.equal(swapsStubThisTurn([{ role: 'user' }], {}), false);
+test('the provider prompt count calibrates the token estimate when the report is plausible', () => {
+  const row = (total, estimated) => ({
+    role: 'assistant', model: 'm',
+    usage_json: JSON.stringify({
+      attribution: { input: { total, buckets: [
+        { category: 'operator', tokens: estimated },
+        { category: 'provider_delta', tokens: total - estimated }
+      ] } }
+    })
+  });
+  assert.equal(promptScale([row(130, 100)], 'm'), 1.3);
+  assert.equal(promptScale([row(80, 100)], 'm'), 0.8);
+  assert.equal(promptScale([row(10, 100)], 'm'), 1, 'a partial or old count is not a calibration');
+  assert.equal(promptScale([row(500, 100)], 'm'), 4, 'implausible ratios are clamped');
+  assert.equal(promptScale([row(130, 100)], 'other'), 1, 'another model does not calibrate this one');
+  assert.equal(promptScale([], 'm'), 1);
 });
 
 test('a model entry keeps the global provider data policy', async () => {

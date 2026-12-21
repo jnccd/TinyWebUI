@@ -522,7 +522,7 @@ export class ChatStore {
       // so the pinned cache breakpoint it drives has to go with it.
       const chat = this.byId(chatId);
       if (chat && chat.boundary_seq >= seq) this.touch(chatId, { boundary_seq: -1 });
-      // Same for the hard window: a cut at or past the rewind point would hide
+      // Same for a compaction cut: a cut at or past the rewind point would hide
       // the very question being asked again. A checkpoint summarises what that
       // window cut off, so it goes too.
       if (chat && chat.window_seq >= seq) this.touch(chatId, { window_seq: -1, checkpoint_json: null });

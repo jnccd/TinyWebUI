@@ -1,6 +1,6 @@
 // A single agentic turn can add more tool output between model rounds than the
-// turn-start budget anticipated. Before the next request the older results go
-// to stubs, so the provider never sees a prompt past the window.
+// prompt at its start. Before the next request the older results go to stubs,
+// so the provider never sees a prompt past the model's window.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -37,7 +37,8 @@ test('a turn that grows past its window mid-round compacts older tool output bef
     await runChat({
       cfg: {
         baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: 'k', model: 'm', systemPrompt: 'sys',
-        maxTokens: 400, maxToolRounds: 4, maxInlineChars: 100000, maxTurnChars: 100000
+        compactionSummaryTokens: 256, compactionPadding: 50, compactionTargetPercent: 33,
+        maxToolRounds: 4
       },
       chatId: chat.id, store, tools: TOOLS,
       hub: { instructionsBlock: () => '', call: async () => BIG },

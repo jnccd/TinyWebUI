@@ -1,8 +1,8 @@
 /*
- * LLM checkpoints: when the hard window drops the oldest turns, a summary of
- * them takes their place. It goes into the system prompt, not into the
- * conversation, so the message sequence the model sees keeps the shape it was
- * trained on -- no synthetic turns, nothing between a tool result and a reply.
+ * LLM checkpoints: when compaction drops the oldest turns, a summary of them
+ * takes their place. It goes into the system prompt, not into the conversation,
+ * so the message sequence the model sees keeps the shape it was trained on --
+ * no synthetic turns, nothing between a tool result and a reply.
  */
 import { post, streamChunks } from './provider.ts';
 import type { Emit, ProviderConfig, Role, ToolCall, Usage } from './types.ts';
@@ -80,7 +80,7 @@ export async function summarize({ cfg, source, signal, emit, onUsage }: {
   for (const k of ['tools', 'tool_choice', 'parallel_tool_calls', 'response_format']) delete extraBody[k];
   // No thinking level: condensing text the model already has gains nothing from
   // it, and reasoning spends the summary's own token budget.
-  const summaryCfg = { ...cfg, systemPrompt: CHECKPOINT_PROMPT, maxTokens: cfg.compactionMaxTokens || 8192,
+  const summaryCfg = { ...cfg, systemPrompt: CHECKPOINT_PROMPT, maxTokens: cfg.compactionSummaryTokens || 8192,
     cache: false, extraBody, thinkingLevel: null, reasoningControl: false };
   const res = await post(summaryCfg, { turn: [{ role: 'user', content: source }], tools: [], lastCall: true, epochIndex: -1 },
     signal, new Set(), emit);

@@ -93,7 +93,7 @@ function togglePick(v: string, on: boolean) {
         <div>
           <label :for="fid('context')">Context window (tokens)</label>
           <input :id="fid('context')" v-model="model.contextWindow" type="number" min="1" step="1024" placeholder="Unknown" :disabled="locked">
-          <small>Discovered from the endpoint. History is trimmed to fit it alongside the prompt, tools and max output.</small>
+          <small>Discovered from the endpoint. Compaction uses it to decide when to summarise old turns; without it, this model does not compact.</small>
         </div>
       </div>
     </section>

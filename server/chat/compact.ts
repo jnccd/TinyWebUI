@@ -1,27 +1,18 @@
 import { textMap, EXPAND_CONTEXT } from '../tools/context_tool.ts';
-import { suggestedMaxOutputTokens } from '../config/discovery.ts';
-import { parseColumn, type Store } from '../store/index.ts';
-import type { ChatRow } from '../store/chats.ts';
 import type { MessageRow } from '../store/messages.ts';
 import type { ChatMessage, Content, ToolCall, ToolDef } from '../harness/types.ts';
 
 /**
  * Context compaction.
  *
- * The append-only rule is what makes prompt caching work: every provider caches
- * on an exact prefix match, so rewriting an earlier message throws away the
- * cache from that point on. But nothing ever leaving is how a four-message
- * research chat reaches 150k tokens, because every tool result is replayed in
- * full on every subsequent turn.
+ * The window belongs to the selected model. When its free space falls below
+ * the summary size plus padding, the oldest turns are summarised into a
+ * checkpoint and removed from the wire until the prompt (the summary included)
+ * is at or below the target share of that window. A long tool-heavy turn can also
+ * exceed its opening budget before the next turn starts; its oldest tool
+ * results are then replaced by stubs, with the full output kept as artifacts.
  *
- * The resolution is to rewrite rarely and then stop. When the prompt crosses a
- * threshold we demote old tool results to stubs exactly once, write the stubs
- * back to the store, and from then on that prefix is frozen and byte-identical
- * again. One cache miss buys many cheap turns. The alternative -- ageing
- * messages out every turn -- changes the prefix on every request and never
- * caches anything.
- *
- * Two invariants everything here depends on:
+ * Two invariants the stubs depend on:
  *
  *  1. Deterministic. A stub is a pure function of the artifact. No model call,
  *     no timestamp, no counter. It is also stored rather than recomputed, so a
@@ -133,105 +124,51 @@ export function estimateTokens(wireMessages: { content?: Content; tool_calls?: T
 }
 
 /**
- * Decides whether this turn should open a new epoch, and what to demote.
+ * The compaction trigger and the target after it, both in tokens.
  *
- * Returns null when nothing should change -- which is the common case, and the
- * case that keeps the prefix cached. Called once at the start of a turn, never
- * mid-turn, so within a turn the prefix only ever grows.
+ * `currentFixed` includes the checkpoint summary that is in the prompt now;
+ * `baseFixed` is the prompt and tools without a summary. The summary is part
+ * of the target: after dropping turns, the fixed prompt and messages are kept
+ * under `targetPercent% * window - summaryTokens`; adding the new summary (up
+ * to `summaryTokens`) leaves the prompt at or below the target share of the window.
+ *
+ * `scale` is the provider's own prompt count over our estimate from the last
+ * request. The estimator is characters/4; a tokenizer can be a third larger,
+ * and a target in estimated tokens would then miss the real window. The
+ * trigger and target are in real tokens, with estimates scaled to match.
  */
-export interface EpochPlan { boundarySeq: number; targets: MessageRow[] }
+export interface CompactionBudget {
+  triggered: boolean;
+  /** Prompt target after compaction, summary included. */
+  targetTotal: number;
+  /** Room left for conversation messages inside that target, in estimate units. */
+  targetMessages: number;
+}
 
-export function planEpoch(rows: MessageRow[], { threshold, keepTurns, promptTokens }:
-  { threshold: number; keepTurns: number; promptTokens: number }): EpochPlan | null {
-  if (!(promptTokens > threshold)) return null;
-
-  // Everything from the Nth-from-last user message onward stays verbatim: the
-  // model is most likely to still be working from the recent turns.
-  const userSeqs = rows.filter((r) => r.role === 'user').map((r) => r.seq);
-  if (userSeqs.length <= keepTurns) return null;
-  const boundarySeq = userSeqs[userSeqs.length - keepTurns];
-
-  // Old images go the same way as old tool output: they are resent in full on
-  // every turn, and unlike text nothing ever shrinks them otherwise.
-  const targets = rows.filter((r) => r.seq < boundarySeq && (
-    (r.role === 'tool' && r.artifact_id && !r.stub_text)
-    || (r.images_json && !r.images_dropped)
-  ));
-  // No candidates means bumping the epoch would cost a cache miss for nothing.
-  if (!targets.length) return null;
-
-  return { boundarySeq, targets };
+export function compactionBudget({ window, summaryTokens, padding, targetPercent, currentFixed, baseFixed, messageTokens, pictureTokens = 0, scale = 1 }: {
+  window: number; summaryTokens: number; padding: number; targetPercent: number;
+  currentFixed: number; baseFixed: number; messageTokens: number; pictureTokens?: number; scale?: number;
+}): CompactionBudget {
+  const ratio = Number.isFinite(scale) && scale > 0 ? scale : 1;
+  const targetTotal = Math.max(0, Math.floor(window * targetPercent / 100));
+  const targetMessages = Math.max(0, Math.floor((targetTotal - summaryTokens) / ratio) - baseFixed - pictureTokens);
+  const current = (currentFixed + messageTokens + pictureTokens) * ratio;
+  return {
+    triggered: window > 0 && window - current < summaryTokens + padding,
+    targetTotal,
+    targetMessages
+  };
 }
 
 /**
- * Applies the plan: writes each stub back to the store and records the new
- * boundary. After this returns, the prefix up to `boundarySeq` is frozen --
- * stubs are persisted, so every later rebuild produces identical bytes.
- */
-export function applyEpoch(store: Store, chat: ChatRow, plan: EpochPlan, { minSaved = 0 } = {}):
-  { epoch: number; boundarySeq: number; saved: number } | null {
-  // Stubs are worked out before anything is written: an epoch costs a full
-  // cache miss, so one that would only shave a few hundred characters is not
-  // worth opening, and the check has to happen before the store is touched.
-  const stubs: [number, string][] = [];
-  let saved = 0;
-  const drops: number[] = [];
-  for (const row of plan.targets) {
-    if (row.role !== 'tool') {
-      drops.push(row.id);
-      saved += (parseColumn(row.images_json, 'array')?.length || 0) * IMAGE_CHARS;
-      continue;
-    }
-    const artifact = store.messages.getArtifact(row.artifact_id!, chat.id);
-    if (!artifact) continue;
-    const stub = digest(artifact);
-    if (stub.length >= (row.content?.length ?? 0)) continue;
-    stubs.push([row.id, stub]);
-    saved += (row.content?.length ?? 0) - stub.length;
-  }
-  if (!saved || saved < minSaved) return null;
-  for (const [id, stub] of stubs) store.messages.setStub(id, stub);
-  for (const id of drops) store.messages.dropImages(id);
-  const epoch = chat.epoch + 1;
-  store.chats.touch(chat.id, { epoch, boundary_seq: plan.boundarySeq });
-  return { epoch, boundarySeq: plan.boundarySeq, saved };
-}
-
-/**
- * How much history a model's own context window leaves after the fixed prompt,
- * the tool definitions, the reply's output room and a small safety margin.
- * `0` means no model window is known (or none is left), so the global
- * `maxHistoryTokens` decides alone. The fixed part is an estimate, as the rest
- * of compaction is; the margin is there because estimates are not tokenizers.
- */
-export function contextHistoryLimit(contextWindow: number | null | undefined, maxTokens: number | null | undefined, fixedTokens: number): number {
-  const window = Number(contextWindow) || 0;
-  if (!(window > 0)) return 0;
-  const output = typeof maxTokens === 'number' && Number.isFinite(maxTokens) && maxTokens > 0
-    ? Math.floor(maxTokens)
-    : suggestedMaxOutputTokens(window) || 0;
-  const safety = Math.ceil(window * 0.05);
-  return Math.max(0, Math.floor(window - output - Math.max(0, fixedTokens) - safety));
-}
-
-/**
- * The hard window: what happens when stubbing is not enough.
- *
- * Compaction only ever shrinks tool output and images, so a long conversation
- * of plain text has nothing to give back and would grow until the provider
- * refuses it outright. Past `maxTokens` the oldest turns leave the wire
- * entirely. The cut always lands on a user message, so no tool call is ever
- * separated from its result, and it moves back far enough to bring the history
- * down to `targetTokens` -- a big step taken rarely, since every move is a full
- * cache miss, the same trade an epoch makes. The last `keepTurns` turns are
- * never cut, whatever they cost.
- *
- * Returns the new first visible seq, or null to leave the window where it is.
- * `rows` must already be what the model would see (window applied, stubs in).
+ * Drops the oldest turns when the messages exceed the target. The cut always
+ * lands on a user message, so no tool call is ever separated from its result,
+ * and the last `keepTurns` turns stay whatever they cost. Returns the new first
+ * visible seq, or null to leave the window where it is. `rows` must already be
+ * what the model would see (window applied, stubs in).
  */
 export function planWindow(rows: MessageRow[], { maxTokens, targetTokens, keepTurns, toWire }:
   { maxTokens: number; targetTokens: number; keepTurns: number; toWire: (row: MessageRow) => ChatMessage }): number | null {
-  if (!(maxTokens > 0)) return null;
   const sizes = rows.map((r) => estimateTokens([toWire(r)]));
   let total = sizes.reduce((a, b) => a + b, 0);
   if (total <= maxTokens) return null;

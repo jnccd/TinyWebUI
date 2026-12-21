@@ -117,19 +117,14 @@ export function fromConfig(cfg: ConfigReply): Draft {
     maxToolRounds: str(cfg.maxToolRounds),
     askUserTimeoutSeconds: str(cfg.askUserTimeoutSeconds, '120'),
     cacheTtl: str(cfg.cacheTtl, '5m'),
-    compactThreshold: str(cfg.compactThreshold, '0'),
-    keepTurns: str(cfg.keepTurns, '2'),
-    maxInlineChars: str(cfg.maxInlineChars, '0'),
-    maxTurnChars: str(cfg.maxTurnChars, '0'),
-    compactMinSaved: str(cfg.compactMinSaved, '0'),
-    maxHistoryTokens: str(cfg.maxHistoryTokens, '0'),
+    compactionSummaryTokens: str(cfg.compactionSummaryTokens, '8192'),
+    compactionPadding: str(cfg.compactionPadding, '4096'),
+    compactionTargetPercent: str(cfg.compactionTargetPercent, '33'),
     cacheMode: str(cfg.cacheMode, 'auto'),
     timezone: str(cfg.timezone),
     baseUrl: str(cfg.baseUrl),
     apiKey: '',
-    llmCompaction: String(cfg.llmCompaction !== false),
     autoTitle: String(cfg.autoTitle !== false),
-    compactionMaxTokens: str(cfg.compactionMaxTokens, '8192'),
     expandCharBudget: str(cfg.expandCharBudget, '8000'),
     cache: String(cfg.cache !== false),
     reasoningReplay: str(cfg.reasoningReplay, 'auto'),
@@ -229,12 +224,9 @@ export function buildPatch(d: Draft, { admin, lockedKeys }: { admin: boolean, lo
     maxToolRounds: Number(f.maxToolRounds) || 12,
     askUserTimeoutSeconds: Math.max(0, Math.round(Number(f.askUserTimeoutSeconds) || 0)),
     cacheTtl: f.cacheTtl,
-    compactThreshold: Number(f.compactThreshold) || 0,
-    keepTurns: Number(f.keepTurns) || 2,
-    maxInlineChars: Number(f.maxInlineChars) || 0,
-    maxTurnChars: Number(f.maxTurnChars) || 0,
-    compactMinSaved: Number(f.compactMinSaved) || 0,
-    maxHistoryTokens: Number(f.maxHistoryTokens) || 0,
+    compactionSummaryTokens: Number(f.compactionSummaryTokens) || 8192,
+    compactionPadding: Number(f.compactionPadding) || 0,
+    compactionTargetPercent: Number(f.compactionTargetPercent) || 33,
     cacheMode: f.cacheMode,
     // toolApproval is not here: the MCP page saves it as it changes, and a
     // stale copy in the draft would undo that on the next Save.
@@ -251,9 +243,7 @@ export function buildPatch(d: Draft, { admin, lockedKeys }: { admin: boolean, lo
       // The top-level endpoint only while it is shown; saving it otherwise
       // would bring the card back with nothing on it.
       ...(d.defaultEndpoint ? { baseUrl: (f.baseUrl || '').trim(), ...(f.apiKey ? { apiKey: f.apiKey } : {}) } : {}),
-      llmCompaction: f.llmCompaction === 'true',
       autoTitle: f.autoTitle === 'true',
-      compactionMaxTokens: Number(f.compactionMaxTokens) || 8192,
       expandCharBudget: Number(f.expandCharBudget) || 0,
       cache: f.cache === 'true',
       reasoningReplay: f.reasoningReplay,
@@ -306,5 +296,5 @@ export function changedPatch(next: ConfigPatch, base: ConfigPatch, latest: Confi
   return { patch, clashes };
 }
 
-/** A config key as words, for a message that names it: compactThreshold -> "compact threshold". */
+/** A config key as words, for a message that names it: compactionPadding -> "compaction padding". */
 export const keyWords = (key: string) => key.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase();

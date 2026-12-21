@@ -6,7 +6,6 @@ import { runHooks, type Delivered, type Hook } from '../harness/agent.ts';
 import type { ChatMessage, Emit, ToolCall } from '../harness/types.ts';
 import type { McpHub } from '../mcp.ts';
 import type { AskOutcome, AskRequest, ToolArgs, UserImage } from '../tools/types.ts';
-import { digest } from './compact.ts';
 import { EVENT } from '../../shared/events.ts';
 import { declinedResult } from '../../shared/declined.ts';
 
@@ -261,27 +260,10 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
       const footer = i === calls.length - 1 ? roundFooter(round) : '';
       const msg: NewMessage & { content: string } = { role: 'tool', tool_call_id: call.id, content: text + footer, artifact_id: artifactId };
 
-      // Two caps. Past `maxInlineChars` a result is stubbed for every LATER
-      // turn: the round that asked for it still reads it whole, since a head and
-      // a tail leave no way to aim a grep at the middle and blind paging costs
-      // more rounds than the inline text ever cost in tokens. Past
-      // `maxTurnChars` it is stubbed even for this turn, because a result that
-      // size would be resent in full on every remaining round and can blow the
-      // window on its own. The turn cap is an append and costs no cache. The
-      // inline cap is not: the next turn swaps full text for the stub, which
-      // is a rewrite -- runChat opens any due epoch on that same turn so the
-      // conversation pays for one cold request, not two.
-      const inlineCap = cfg.maxInlineChars || 0;
-      const turnCap = cfg.maxTurnChars || 0;
-      const overTurn = turnCap > 0 && text.length > turnCap;
-      if (overTurn || (inlineCap > 0 && text.length > inlineCap)) {
-        msg.stub_text = digest({ id: artifactId, tool_name: name, content: text }) + (overTurn ? footer : '');
-      }
-
       store.messages.add(chatId, msg);
       out.push({
-        wire: toWire(overTurn ? msg : { ...msg, stub_text: null }),
-        message: msg.stub_text ? { ...msg, compacted: true as const } : msg,
+        wire: toWire(msg),
+        message: msg,
         ...(pictures?.length ? { pictures } : {})
       });
     }

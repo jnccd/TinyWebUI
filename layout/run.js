@@ -439,7 +439,7 @@ async function main() {
     }
   } finally {
     await browser.close();
-    await new Promise((resolve) => app.srv.close(resolve));
+    await app.srv.shutdown();
     rmSync(app.dir, { recursive: true, force: true });
   }
   console.log(`layout: ${checked} states checked; screenshots in ${OUT}`);

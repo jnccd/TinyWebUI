@@ -601,7 +601,7 @@ export function configSchema() {
       temperature: num,
       maxTokens: num,
       maxToolRounds: { type: 'integer', minimum: 0 },
-      contextWindow: { type: 'integer', minimum: 1, description: 'The model\'s context window in tokens, from its endpoint or entered by hand. History is trimmed to fit it along with the prompt, tools and max output.' },
+      contextWindow: { type: 'integer', minimum: 1, description: 'The model\'s context window in tokens, from its endpoint or entered by hand. Compaction uses it to decide when to summarise old turns and how much to keep.' },
       cacheMode: { enum: CACHE_MODES },
       cacheTtl: { enum: CACHE_TTLS },
       reasoningReplay: { enum: REASONING_REPLAY },

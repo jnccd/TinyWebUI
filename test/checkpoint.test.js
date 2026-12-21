@@ -1,4 +1,5 @@
-// LLM checkpoints: the window's dropped turns become a system-prompt summary.
+// LLM checkpoints: when compaction removes old turns, a summary of them takes
+// their place in the system prompt.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -45,56 +46,81 @@ function longChat(store, turns = 6) {
   return chat;
 }
 
-async function turn(store, chat, p, cfg) {
+async function turn(store, chat, p, { cfg = {}, contextWindow = 1400 } = {}) {
   const events = [];
   await runChat({
-    cfg: { baseUrl: p.baseUrl, apiKey: 'k', model: 'm', systemPrompt: 'sys', maxHistoryTokens: 600, keepTurns: 1, ...cfg },
+    cfg: {
+      baseUrl: p.baseUrl, apiKey: 'k', model: 'm', systemPrompt: 'sys',
+      compactionSummaryTokens: 256, compactionPadding: 50, compactionTargetPercent: 33,
+      ...cfg
+    },
     chatId: chat.id, store, tools: [], hub: { instructionsBlock: () => '', call: async () => '' },
+    contextWindow,
     emit: (e) => events.push(e), signal: new AbortController().signal
   });
   return events;
 }
 
-test('with llmCompaction off the window drops turns without a summary request', async () => {
+test('a chat below the trigger keeps its turns and asks for no summary', async () => {
   const p = await provider();
   const store = new Store(':memory:');
   const chat = longChat(store);
-  try { await turn(store, chat, p, { llmCompaction: false }); } finally { p.close(); }
+  try { await turn(store, chat, p, { contextWindow: 10000 }); } finally { p.close(); }
   assert.equal(p.summaries.length, 0);
-  assert.ok(!p.chats[0].messages[0].content.includes('Earlier conversation (summary)'));
   assert.equal(store.chats.byId(chat.id).checkpoint_json, null);
+  assert.ok(JSON.stringify(p.chats[0].messages).includes('Constraint: freehold only'));
 });
 
-test('with llmCompaction the dropped turns are summarised into the system prompt', async () => {
+test('a model without a context window is not compacted', async () => {
+  const p = await provider();
+  const store = new Store(':memory:');
+  const chat = longChat(store);
+  try { await turn(store, chat, p, { contextWindow: null }); } finally { p.close(); }
+  assert.equal(p.summaries.length, 0);
+  assert.equal(store.chats.byId(chat.id).window_seq, -1);
+});
+
+test('the oldest turns are summarised and dropped until the target is reached', async () => {
   const p = await provider();
   const store = new Store(':memory:');
   const chat = longChat(store);
   try {
-    await turn(store, chat, p, { llmCompaction: true });
+    await turn(store, chat, p);
     const sent = p.chats[0].messages;
     assert.match(sent[0].content, /Earlier conversation \(summary\)[\s\S]*HOUSE-7319/);
     assert.ok(!JSON.stringify(sent.slice(1)).includes('Constraint: freehold'), 'the summarised turns are gone');
     assert.ok(sent.slice(1).every((m) => m.role !== 'system'), 'no message injected into the conversation');
     assert.match(p.summaries[0].messages[1].content, /Constraint: freehold only/);
     assert.equal(p.summaries[0].tools, undefined);
+    assert.equal(p.summaries[0].max_tokens, 256, 'the summary uses the configured size');
+    assert.ok(sent.length < 5, 'most of the prompt is gone');
 
     const stats = store.usage.statistics(ALL_USERS);
     assert.deepEqual(stats.auxiliary, { requests: 1, cost: 0.01 });
     assert.equal(stats.rounds, 7, 'six seeded replies and this one; the summary is not a round');
 
-    // The next turn reuses it until the window has to move again.
+    // The next turn reuses it until the next trigger.
     store.messages.add(chat.id, { role: 'user', content: 'and another' });
-    await turn(store, chat, p, { llmCompaction: true });
+    await turn(store, chat, p);
     assert.equal(p.summaries.length, 1);
     assert.equal(p.chats[1].messages[0].content, sent[0].content, 'same system bytes, so the cache holds');
   } finally { p.close(); }
+});
+
+test('the summary size is changeable and caps the summary request', async () => {
+  const p = await provider();
+  const store = new Store(':memory:');
+  const chat = longChat(store);
+  try { await turn(store, chat, p, { cfg: { compactionSummaryTokens: 512 } }); } finally { p.close(); }
+  assert.equal(p.summaries.length, 1);
+  assert.equal(p.summaries[0].max_tokens, 512);
 });
 
 test('a summary sends no thinking level, whatever the turn asked for', async () => {
   const p = await provider();
   const store = new Store(':memory:');
   const chat = longChat(store);
-  try { await turn(store, chat, p, { llmCompaction: true, thinkingLevel: 'high' }); } finally { p.close(); }
+  try { await turn(store, chat, p, { cfg: { thinkingLevel: 'high' } }); } finally { p.close(); }
   assert.equal(p.chats[0].reasoning_effort, 'high');
   assert.equal(p.summaries.length, 1);
   assert.equal(p.summaries[0].reasoning_effort, undefined);
@@ -105,7 +131,7 @@ test('a summary not in checkpoint form is not stored; the window still moves', a
   const store = new Store(':memory:');
   const chat = longChat(store);
   let events;
-  try { events = await turn(store, chat, p, { llmCompaction: true }); } finally { p.close(); }
+  try { events = await turn(store, chat, p); } finally { p.close(); }
   const c = store.chats.byId(chat.id);
   assert.equal(c.checkpoint_json, null);
   assert.ok(c.window_seq > 0);
@@ -117,7 +143,7 @@ test('rewinding to before the cut removes the checkpoint with the window', async
   const p = await provider();
   const store = new Store(':memory:');
   const chat = longChat(store);
-  try { await turn(store, chat, p, { llmCompaction: true }); } finally { p.close(); }
+  try { await turn(store, chat, p); } finally { p.close(); }
   const { window_seq } = store.chats.byId(chat.id);
   store.chats.truncateFrom(chat.id, window_seq);
   const c = store.chats.byId(chat.id);
@@ -135,9 +161,4 @@ test('the summary source cuts long tool results and keeps their artifact id', ()
   assert.match(src, /artifact art1/);
   assert.match(src, /3500 more chars/);
   assert.ok(src.length < 2500);
-});
-
-test('llmCompaction is on by default', async () => {
-  const { DEFAULTS } = await import('../server/config/config.ts');
-  assert.equal(DEFAULTS.llmCompaction, true);
 });

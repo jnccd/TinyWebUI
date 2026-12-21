@@ -28,9 +28,10 @@ browser ── page (Vue, web/) ──HTTP/SSE──▶ server (Node, server/) �
 1. The page posts the message to `/api/chat`. The route stores it, then hands
    the chat to `chat/runs.ts`, which keeps the turn running whether or not
    anyone is watching.
-2. `chat/llm.ts` builds what the model sees: the stored history, trimmed by
-   compaction (and, between rounds of a long tool-heavy turn, older tool
-   results stubbed when the next request would otherwise overflow the window),
+2. `chat/llm.ts` builds what the model sees: the stored history, with old turns
+   summarised and dropped when free context falls below the summary size plus
+   padding (and, between rounds of a long tool-heavy turn, older tool results
+   stubbed until the prompt is at or below the target share of the model's window),
    plus the system prompt, the folder's instructions and the person's own. The
    model-facing core in `harness/` runs the loop: it calls the provider, streams
    the reply, and runs tool calls through MCP.

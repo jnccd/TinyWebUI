@@ -5,12 +5,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { changedPatch, keyWords } from '../web/src/panels/settings/draft.ts';
 
-const base = { systemPrompt: 'Be helpful.', temperature: null, keepTurns: 2, timezone: '' };
+const base = { systemPrompt: 'Be helpful.', temperature: null, compactionTargetPercent: 33, timezone: '' };
 
 test('only the keys this page changed are sent', () => {
-  const next = { ...base, keepTurns: 4 };
+  const next = { ...base, compactionTargetPercent: 40 };
   const latest = { ...base, timezone: 'Europe/Vienna' }; // someone else, meanwhile
-  assert.deepEqual(changedPatch(next, base, latest), { patch: { keepTurns: 4 }, clashes: [] });
+  assert.deepEqual(changedPatch(next, base, latest), { patch: { compactionTargetPercent: 40 }, clashes: [] });
 });
 
 test('a key changed on both sides, to different values, is a clash', () => {
@@ -21,7 +21,7 @@ test('a key changed on both sides, to different values, is a clash', () => {
 });
 
 test('the same change made twice is no clash', () => {
-  const next = { ...base, keepTurns: 4 };
+  const next = { ...base, compactionTargetPercent: 40 };
   assert.deepEqual(changedPatch(next, base, next).clashes, []);
 });
 

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /**
  * Chat behaviour: the date the model is told, how long its questions wait, and
- * how long chats are trimmed. Ordered by how often each is changed: the
- * history limits first, the per-result character limits after.
+ * how compaction trims a long chat. Ordered by how often each is changed: the
+ * general settings first, then the compaction target and its limits.
  */
 import { computed } from 'vue';
 import { useChat } from '../../stores/chat.ts';
@@ -52,24 +52,11 @@ const { isOpen } = usePanel(PANEL.CHAT, {
         </div>
       </section>
       <section class="set-group">
-        <header><h3>History</h3><p>Keeps long chats fast and cheap by trimming old tool output, then old turns.</p></header>
+        <header><h3>Compaction</h3><p>When free context falls below the summary size plus padding, old turns are summarised and removed until the context is at or below the target. Uses the selected model's context window.</p></header>
         <div class="set-grid">
-          <div><label for="compactThreshold">Compact history above (tokens)</label><input id="compactThreshold" v-model="draft.form.compactThreshold" type="number" min="0" step="1000" :disabled="locked('compactThreshold')"><small>Old tool results are stubbed past this. 0 turns it off.</small></div>
-          <div><label for="keepTurns">Always keep last (turns)</label><input id="keepTurns" v-model="draft.form.keepTurns" type="number" min="1" max="20" :disabled="locked('keepTurns')"><small>Recent turns whose tool results stay in full.</small></div>
-          <div><label for="maxHistoryTokens">Hard history limit (tokens)</label><input id="maxHistoryTokens" v-model="draft.form.maxHistoryTokens" type="number" min="0" step="10000" :disabled="locked('maxHistoryTokens')"><small>Ceiling on history. A model's discovered context window also limits it, leaving room for the prompt, tools and max output. 0 turns the ceiling off.</small></div>
-          <template v-if="store.admin">
-            <div><label for="llmCompaction">Dropped turns</label>
-              <select id="llmCompaction" v-model="draft.form.llmCompaction" :disabled="locked('llmCompaction')"><option value="true">Summarise with the chat's model</option><option value="false">Drop without a summary</option></select></div>
-            <div><label for="compactionMaxTokens">Summary length cap (tokens)</label><input id="compactionMaxTokens" v-model="draft.form.compactionMaxTokens" type="number" min="256" step="256" :disabled="locked('compactionMaxTokens')"><small>Output tokens for that summary request.</small></div>
-          </template>
-        </div>
-      </section>
-      <section class="set-group">
-        <header><h3>Tool result limits</h3><p>When one large tool result is replaced by a short stub.</p></header>
-        <div class="set-grid">
-          <div><label for="maxInlineChars">Stub single results above (characters)</label><input id="maxInlineChars" v-model="draft.form.maxInlineChars" type="number" min="0" step="1000" :disabled="locked('maxInlineChars')"><small>The turn that fetched it still reads it whole.</small></div>
-          <div><label for="maxTurnChars">Stub even this turn above (characters)</label><input id="maxTurnChars" v-model="draft.form.maxTurnChars" type="number" min="0" step="10000" :disabled="locked('maxTurnChars')"><small>A result this big is stubbed right away, even for the turn that fetched it.</small></div>
-          <div><label for="compactMinSaved">Only compact if it saves (characters)</label><input id="compactMinSaved" v-model="draft.form.compactMinSaved" type="number" min="0" step="1000" :disabled="locked('compactMinSaved')"><small>Compacting costs one cache miss, so small savings are skipped.</small></div>
+          <div><label for="compactionTargetPercent">Target after compaction (%)</label><input id="compactionTargetPercent" v-model="draft.form.compactionTargetPercent" type="number" min="1" max="99" step="1" :disabled="locked('compactionTargetPercent')"><small>Maximum share of the model's context window to keep, summary included. 33 leaves about two thirds free.</small></div>
+          <div><label for="compactionSummaryTokens">Compaction summary size (tokens)</label><input id="compactionSummaryTokens" v-model="draft.form.compactionSummaryTokens" type="number" min="256" step="256" :disabled="locked('compactionSummaryTokens')"><small>Maximum output for the summary; that room is reserved inside the target. A shorter summary leaves extra headroom.</small></div>
+          <div><label for="compactionPadding">Compaction padding (tokens)</label><input id="compactionPadding" v-model="draft.form.compactionPadding" type="number" min="0" step="1024" :disabled="locked('compactionPadding')"><small>Free space required beyond the summary size before compaction starts.</small></div>
           <div v-if="store.admin"><label for="expandCharBudget">Expand budget (characters)</label><input id="expandCharBudget" v-model="draft.form.expandCharBudget" type="number" min="0" step="1000" :disabled="locked('expandCharBudget')"><small>What one expand_context call may return.</small></div>
         </div>
       </section>

@@ -111,7 +111,7 @@ export interface ProviderConfig {
   images?: boolean;
   temperature?: number | null;
   maxTokens?: number | null;
-  compactionMaxTokens?: number;
+  compactionSummaryTokens?: number;
 }
 
 export interface RequestBody {

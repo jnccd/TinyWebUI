@@ -460,7 +460,7 @@ export function migrate(db: DatabaseSync, { fresh }: { fresh: boolean }): void {
   ensureColumn(db, 'chats', 'user_id', 'TEXT');
   ensureColumn(db, 'chats', 'folder', 'TEXT');
   ensureColumn(db, 'chats', 'tags_json', "TEXT NOT NULL DEFAULT '[]'");
-  // First message the model still sees once the hard window has moved; -1
+  // First message the model still sees once compaction has moved it; -1
   // until it ever has. See planWindow in compact.js.
   ensureColumn(db, 'chats', 'window_seq', 'INTEGER NOT NULL DEFAULT -1');
   // LLM summary of what the window cut off, as JSON { summary, throughSeq,

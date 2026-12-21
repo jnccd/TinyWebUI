@@ -92,7 +92,7 @@
           "contextWindow": {
             "type": "integer",
             "minimum": 1,
-            "description": "The model's context window in tokens, from its endpoint or entered by hand. History is trimmed to fit it along with the prompt, tools and max output."
+            "description": "The model's context window in tokens, from its endpoint or entered by hand. Compaction uses it to decide when to summarise old turns and how much to keep."
           },
           "cacheMode": {
             "enum": [
@@ -300,7 +300,7 @@
                 "contextWindow": {
                   "type": "integer",
                   "minimum": 1,
-                  "description": "The model's context window in tokens, from its endpoint or entered by hand. History is trimmed to fit it along with the prompt, tools and max output."
+                  "description": "The model's context window in tokens, from its endpoint or entered by hand. Compaction uses it to decide when to summarise old turns and how much to keep."
                 },
                 "cacheMode": {
                   "enum": [
@@ -467,40 +467,20 @@
       "type": "string",
       "x-change": "file-only"
     },
-    "compactThreshold": {
+    "compactionSummaryTokens": {
       "type": "number",
       "x-change": "editable (UI writes it back here)"
     },
-    "keepTurns": {
+    "compactionPadding": {
       "type": "number",
       "x-change": "editable (UI writes it back here)"
     },
-    "compactMinSaved": {
+    "compactionTargetPercent": {
       "type": "number",
-      "x-change": "editable (UI writes it back here)"
-    },
-    "maxInlineChars": {
-      "type": "number",
-      "x-change": "editable (UI writes it back here)"
-    },
-    "maxTurnChars": {
-      "type": "number",
-      "x-change": "editable (UI writes it back here)"
-    },
-    "maxHistoryTokens": {
-      "type": "number",
-      "x-change": "editable (UI writes it back here)"
-    },
-    "llmCompaction": {
-      "type": "boolean",
       "x-change": "editable (UI writes it back here)"
     },
     "autoTitle": {
       "type": "boolean",
-      "x-change": "editable (UI writes it back here)"
-    },
-    "compactionMaxTokens": {
-      "type": "number",
       "x-change": "editable (UI writes it back here)"
     },
     "timezone": {

@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { digest, planEpoch, applyEpoch, estimateTokens, contextHistoryLimit } from '../server/chat/compact.ts';
+import { digest, compactionBudget, estimateTokens } from '../server/chat/compact.ts';
 import { textMap } from '../server/tools/context_tool.ts';
-import { Store, toWire, toView } from '../server/store/index.ts';
+import { Store, toView } from '../server/store/index.ts';
 import { callExpand } from '../server/tools/context_tool.ts';
 
 const big = (n, fill = 'x') => fill.repeat(n);
@@ -53,40 +53,51 @@ test('malformed json falls through to another shape rather than throwing', () =>
   assert.ok(out.includes('[compacted: artifact'));
 });
 
-/* ---------- epoch planning ---------- */
+/* ---------- trigger and target ---------- */
 
-const rows = (specs) => specs.map((s, i) => ({ id: i + 1, seq: i, ...s }));
-
-const convo = rows([
-  { role: 'user', content: 'q1' },
-  { role: 'assistant', content: null, tool_calls_json: '[]' },
-  { role: 'tool', content: big(9000), artifact_id: 'a1', stub_text: null },
-  { role: 'assistant', content: 'answer 1' },
-  { role: 'user', content: 'q2' },
-  { role: 'tool', content: big(9000), artifact_id: 'a2', stub_text: null },
-  { role: 'assistant', content: 'answer 2' },
-  { role: 'user', content: 'q3' }
-]);
-
-test('no epoch below the threshold', () => {
-  assert.equal(planEpoch(convo, { threshold: 60000, keepTurns: 2, promptTokens: 100 }), null);
+test('compaction triggers when free context is under summary size plus padding', () => {
+  const base = { window: 100000, summaryTokens: 2000, padding: 1000, targetPercent: 33, currentFixed: 5000, baseFixed: 4000 };
+  assert.equal(compactionBudget({ ...base, messageTokens: 92000 }).triggered, false, 'free 3000 is not under 3000');
+  assert.equal(compactionBudget({ ...base, messageTokens: 92001 }).triggered, true);
+  assert.equal(compactionBudget({ ...base, messageTokens: 91999 }).triggered, false, 'free 3001 is over 3000');
+  assert.equal(compactionBudget({ ...base, messageTokens: 90000 }).triggered, false);
+  assert.equal(compactionBudget({ ...base, window: 0, messageTokens: 1 }).triggered, false, 'no known window: leave it alone');
 });
 
-test('epoch demotes only tool results older than the kept turns', () => {
-  const plan = planEpoch(convo, { threshold: 1000, keepTurns: 2, promptTokens: 5000 });
-  assert.ok(plan);
-  assert.equal(plan.boundarySeq, 4); // the "q2" user message
-  assert.deepEqual(plan.targets.map((r) => r.artifact_id), ['a1']);
+test('the target leaves the summary inside the percentage and the fixed prompt outside it', () => {
+  const b = compactionBudget({
+    window: 100000, summaryTokens: 2000, padding: 1000, targetPercent: 33,
+    currentFixed: 5000, baseFixed: 4000, messageTokens: 98000, pictureTokens: 300
+  });
+  assert.equal(b.targetTotal, 33000);
+  // 33k - summary - fixed prompt/tools - the transient picture tail.
+  assert.equal(b.targetMessages, 33000 - 2000 - 4000 - 300);
 });
 
-test('epoch is null when there is nothing left to demote', () => {
-  const already = convo.map((r) => (r.artifact_id ? { ...r, stub_text: 'stub' } : r));
-  assert.equal(planEpoch(already, { threshold: 1000, keepTurns: 2, promptTokens: 5000 }), null);
+test('the provider token count scales the trigger and the target to real tokens', () => {
+  const b = compactionBudget({
+    window: 100000, summaryTokens: 2000, padding: 1000, targetPercent: 33,
+    currentFixed: 5000, baseFixed: 4000, messageTokens: 60000, scale: 1.25
+  });
+  assert.equal(b.triggered, false, '81,250 real tokens leaves 18,750');
+  assert.equal(b.targetMessages, Math.floor((33000 - 2000) / 1.25) - 4000);
+  assert.equal(compactionBudget({
+    window: 100000, summaryTokens: 2000, padding: 1000, targetPercent: 33,
+    currentFixed: 5000, baseFixed: 4000, messageTokens: 78000, scale: 1.25
+  }).triggered, true, '103,750 real tokens is past the window');
 });
 
-test('epoch is null when the conversation is shorter than the kept turns', () => {
-  const short = rows([{ role: 'user', content: 'q' }, { role: 'tool', content: big(9000), artifact_id: 'a' }]);
-  assert.equal(planEpoch(short, { threshold: 1000, keepTurns: 2, promptTokens: 5000 }), null);
+test('a summary already in the prompt counts toward the trigger but not twice in the target', () => {
+  const withSummary = compactionBudget({
+    window: 100000, summaryTokens: 2000, padding: 1000, targetPercent: 33,
+    currentFixed: 7000, baseFixed: 4000, messageTokens: 90000
+  });
+  const without = compactionBudget({
+    window: 100000, summaryTokens: 2000, padding: 1000, targetPercent: 33,
+    currentFixed: 5000, baseFixed: 4000, messageTokens: 90000
+  });
+  assert.equal(withSummary.triggered, false);
+  assert.equal(without.targetMessages, withSummary.targetMessages);
 });
 
 test('estimateTokens counts content and tool calls', () => {
@@ -94,16 +105,7 @@ test('estimateTokens counts content and tool calls', () => {
   assert.equal(estimateTokens([{ role: 'assistant', content: null }]), 0);
 });
 
-test('a model window leaves room for the fixed prompt, tools and the answer', () => {
-  // 131,072 - 8,192 output - 4,000 fixed - 6,554 safety (5%).
-  assert.equal(contextHistoryLimit(131072, 8192, 4000), 112326);
-  assert.equal(contextHistoryLimit(undefined, 8192, 4000), 0, 'no known window: the global limit decides');
-  assert.equal(contextHistoryLimit(4096, 2048, 3000), 0, 'nothing left for history');
-  assert.equal(contextHistoryLimit(150016, null, 0), 134323, 'no output cap still reserves a safe default');
-  assert.equal(contextHistoryLimit(8000, 1000, 100), 6500);
-});
-
-/* ---------- store + apply, end to end ---------- */
+/* ---------- artifacts back expand_context ---------- */
 
 function seeded() {
   const store = new Store(':memory:');
@@ -122,39 +124,6 @@ function seeded() {
   store.messages.add(chat.id, { role: 'user', content: 'q3' });
   return { store, chat, a1 };
 }
-
-test('applyEpoch shrinks the wire but leaves the transcript whole', () => {
-  const { store, chat } = seeded();
-  const before = store.messages.list(chat.id);
-  const plan = planEpoch(before, { threshold: 1000, keepTurns: 2, promptTokens: 90000 });
-  const done = applyEpoch(store, chat, plan);
-  assert.ok(done.saved > 8000);
-  assert.equal(done.epoch, 1);
-
-  const after = store.messages.list(chat.id);
-  const demoted = after.find((r) => r.stub_text);
-  assert.equal(demoted.content.length, 9000, 'transcript keeps the full text');
-  assert.ok(toWire(demoted).content.length < 1500, 'the wire gets the stub');
-  assert.equal(toView(demoted).content.length, 9000);
-  assert.equal(toView(demoted).compacted, true);
-});
-
-test('a second epoch over the same state is a no-op', () => {
-  const { store, chat } = seeded();
-  const first = planEpoch(store.messages.list(chat.id), { threshold: 1000, keepTurns: 2, promptTokens: 90000 });
-  applyEpoch(store, chat, first);
-  const again = planEpoch(store.messages.list(chat.id), { threshold: 1000, keepTurns: 2, promptTokens: 90000 });
-  assert.equal(again, null, 'idempotent: nothing left to demote');
-});
-
-test('the frozen prefix rebuilds byte-identically', () => {
-  const { store, chat } = seeded();
-  const plan = planEpoch(store.messages.list(chat.id), { threshold: 1000, keepTurns: 2, promptTokens: 90000 });
-  applyEpoch(store, chat, plan);
-  const once = JSON.stringify(store.messages.list(chat.id).map(toWire));
-  const twice = JSON.stringify(store.messages.list(chat.id).map(toWire));
-  assert.equal(once, twice);
-});
 
 test('usage survives a round trip through the store', () => {
   const { store, chat } = seeded();

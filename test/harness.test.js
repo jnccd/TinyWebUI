@@ -138,67 +138,7 @@ test('the last budgeted round says the budget is spent, and the final pass has t
   assert.equal(seen.at(-1).tool_choice, 'none');
 });
 
-test('a result past maxTurnChars is stubbed even for the turn that fetched it', async () => {
-  const huge = 'x'.repeat(50) + '\n' + 'y'.repeat(5000);
-  const { seen } = await drive([
-    { calls: [['search', '{"q":"big"}']] },
-    { text: 'done' }
-  ], { hub: fakeHub({ results: { search: huge } }), cfg: { maxInlineChars: 1000, maxTurnChars: 2000 } });
 
-  const sent = seen[1].messages.find((m) => m.role === 'tool').content;
-  assert.match(sent, /^\[compacted: artifact /);
-  assert.match(sent, /\[Tool budget: 3 rounds of 4 left\.\]$/, 'the stub still tells the model its budget');
-});
-
-test('a result between the two caps is read whole now and stubbed only for later turns', async () => {
-  const big = 'z'.repeat(1500);
-  const { seen, rows } = await drive([
-    { calls: [['search', '{"q":"mid"}']] },
-    { text: 'done' }
-  ], { hub: fakeHub({ results: { search: big } }), cfg: { maxInlineChars: 1000, maxTurnChars: 2000 } });
-
-  assert.ok(seen[1].messages.find((m) => m.role === 'tool').content.startsWith(big));
-  assert.match(rows.find((r) => r.role === 'tool').stub_text, /^\[compacted: artifact /);
-});
-
-test('a big tool block does not count as history, so it cannot force an epoch by itself', async () => {
-  const bloat = [{
-    type: 'function',
-    function: { name: 'search', description: 'd'.repeat(80000), parameters: { type: 'object', properties: {} } }
-  }];
-  const setup = (store) => {
-    const chat = store.chats.create({ title: 't' });
-    for (let i = 0; i < 3; i++) {
-      store.messages.add(chat.id, { role: 'user', content: `q${i}` });
-      store.messages.add(chat.id, { role: 'assistant', content: null, tool_calls: [{ id: `t${i}`, type: 'function', function: { name: 'search', arguments: '{}' } }] });
-      const artifactId = store.messages.addArtifact(chat.id, { toolName: 'search', args: {}, content: 'r'.repeat(4000) });
-      store.messages.add(chat.id, { role: 'tool', tool_call_id: `t${i}`, content: 'r'.repeat(4000), artifact_id: artifactId });
-      // Last request: ~20k tokens of tool definitions plus ~3k of history.
-      store.messages.add(chat.id, { role: 'assistant', content: `a${i}`, usage: { prompt_tokens: 23500 } });
-    }
-    store.messages.add(chat.id, { role: 'user', content: 'next' });
-    return chat;
-  };
-
-  const provider = await scripted([{ text: 'ok' }]);
-  const run = async (threshold) => {
-    const store = new Store(':memory:');
-    const chat = setup(store);
-    const events = [];
-    await runChat({
-      cfg: { baseUrl: provider.baseUrl, apiKey: 'k', model: 'm', systemPrompt: 'sys', compactThreshold: threshold, keepTurns: 1 },
-      chatId: chat.id, store, tools: bloat, hub: fakeHub(),
-      emit: (e) => events.push(e), signal: new AbortController().signal
-    });
-    return events.some((e) => e.type === 'compacted');
-  };
-  try {
-    assert.equal(await run(20000), false, '23.5k reported, but ~20k of it is the tool block');
-    assert.equal(await run(2000), true, 'history past the threshold still compacts');
-  } finally {
-    provider.close();
-  }
-});
 
 /* ---------- automations ---------- */
 
@@ -227,35 +167,10 @@ test('the run message says nobody is there to answer', () => {
   assert.match(text, /summarise the news$/);
 });
 
-/* ---------- old images and the hard window ---------- */
+/* ---------- dropping old turns ---------- */
 
-import { planEpoch, applyEpoch, planWindow, windowRows } from '../server/chat/compact.ts';
-import { toWire, toView } from '../server/store/index.ts';
-
-const IMG = { mime: 'image/png', data: 'iVBORw0KGgo=' };
-
-test('an epoch takes old images off the wire and leaves them in the transcript', () => {
-  const store = new Store(':memory:');
-  const chat = store.chats.create({ title: 't' });
-  store.messages.add(chat.id, { role: 'user', content: 'look', images: [IMG, IMG] });
-  store.messages.add(chat.id, { role: 'assistant', content: 'a cat' });
-  store.messages.add(chat.id, { role: 'user', content: 'and this', images: [IMG] });
-  store.messages.add(chat.id, { role: 'assistant', content: 'a dog' });
-  store.messages.add(chat.id, { role: 'user', content: 'thanks' });
-
-  const plan = planEpoch(store.messages.list(chat.id), { threshold: 1, keepTurns: 2, promptTokens: 99 });
-  assert.equal(plan.targets.length, 1, 'only the image outside the last two turns');
-  assert.ok(applyEpoch(store, chat, plan));
-
-  const [old, , recent] = store.messages.list(chat.id);
-  const wire = toWire(old);
-  assert.equal(typeof wire.content, 'string', 'no image parts left');
-  assert.match(wire.content, /^look\n\n\[2 images attached here were removed from context/);
-  assert.ok(Array.isArray(toWire(recent).content), 'recent turn keeps its image');
-  assert.equal(toView(old).images.length, 2, 'the transcript still has them');
-  assert.equal(planEpoch(store.messages.list(chat.id), { threshold: 1, keepTurns: 2, promptTokens: 99 }), null,
-    'dropped once, never again');
-});
+import { planWindow, windowRows } from '../server/chat/compact.ts';
+import { toWire } from '../server/store/index.ts';
 
 function chatter(store, turns, size = 4000) {
   const chat = store.chats.create({ title: 't' });
@@ -284,36 +199,6 @@ test('the window cuts on a user message, down to the target, and never into the 
   const shown = windowRows(rows, cut);
   assert.match(shown[0].content, /^\[Earlier conversation omitted: \d+ messages before this point/);
   assert.deepEqual(windowRows(rows, cut), shown, 'deterministic');
-});
-
-test('a long plain-text chat is windowed once and then stays put', async () => {
-  const provider = await scripted([{ text: 'ok' }]);
-  const store = new Store(':memory:');
-  const chat = chatter(store, 10);
-  const cfg = { baseUrl: provider.baseUrl, apiKey: 'k', model: 'm', systemPrompt: 'sys', maxHistoryTokens: 15000 };
-  const turn = async (q) => {
-    store.messages.add(chat.id, { role: 'user', content: q });
-    const events = [];
-    await runChat({ cfg, chatId: chat.id, store, tools: [], hub: fakeHub(), emit: (e) => events.push(e),
-      signal: new AbortController().signal });
-    return events;
-  };
-  try {
-    const first = await turn('next');
-    assert.ok(first.some((e) => e.type === 'notice' && /Context window full/.test(e.text)));
-    const sent = provider.seen[0].messages;
-    assert.equal(sent[1].role, 'user');
-    assert.match(sent[1].content, /^\[Earlier conversation omitted/);
-    const windowAt = store.chats.byId(chat.id).window_seq;
-    assert.ok(windowAt > 0);
-
-    await turn('again');
-    assert.equal(store.chats.byId(chat.id).window_seq, windowAt, 'no move while under the limit');
-    const [a, b] = provider.seen.map((body) => body.messages);
-    assert.deepEqual(b.slice(0, a.length), a, 'the second turn extends the first byte for byte');
-  } finally {
-    provider.close();
-  }
 });
 
 /* ---------- empty answers and tool names ---------- */

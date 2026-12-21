@@ -281,13 +281,9 @@ export interface ConfigReply {
   cacheMode?: CacheMode;
   cacheTtl?: CacheTtl;
   reasoningReplay?: ReasoningReplay;
-  compactThreshold?: number;
-  keepTurns?: number;
-  compactMinSaved?: number;
-  maxInlineChars?: number;
-  maxTurnChars?: number;
-  maxHistoryTokens?: number;
-  llmCompaction?: boolean;
+  compactionSummaryTokens?: number;
+  compactionPadding?: number;
+  compactionTargetPercent?: number;
   autoTitle?: boolean;
   assistantEnabled?: boolean;
   assistantModel?: string;
@@ -296,7 +292,6 @@ export interface ConfigReply {
   assistantNoEmDashes?: boolean;
   assistantScreenshots?: boolean;
   assistantCheckIn?: string;
-  compactionMaxTokens?: number;
   expandCharBudget?: number;
   timezone?: string;
   toolApproval?: ToolApproval;

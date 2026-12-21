@@ -58,15 +58,10 @@ export interface Config {
   cacheTtl: CacheTtl;
   reasoningReplay: ReasoningReplay;
   dbPath: string;
-  compactThreshold: number;
-  keepTurns: number;
-  compactMinSaved: number;
-  maxInlineChars: number;
-  maxTurnChars: number;
-  maxHistoryTokens: number;
-  llmCompaction: boolean;
+  compactionSummaryTokens: number;
+  compactionPadding: number;
+  compactionTargetPercent: number;
   autoTitle: boolean;
-  compactionMaxTokens: number;
   timezone: string;
   theme: string;
   toolApproval: ToolApproval;
@@ -271,40 +266,16 @@ export const DEFAULTS: Omit<Config, 'access'> = {
   // Where conversations live. Tool output is kept whole here and only the
   // compacted form goes on the wire, so this file grows faster than the window.
   dbPath: '',
-  // Context compaction. Once the conversation history (system prompt and tool
-  // definitions excluded) crosses `compactThreshold` tokens, tool results older
-  // than the last `keepTurns` user messages are demoted to stubs -- once, and
-  // then frozen, so the cost is a single cache miss rather than a rewritten
-  // prefix on every turn. Set the threshold to 0 to disable.
-  compactThreshold: 60000,
-  keepTurns: 2,
-  // An epoch is a full cache miss, so it only happens when stubbing would
-  // remove at least this many characters from the window.
-  compactMinSaved: 20000,
-  // A single result larger than this is stubbed for every LATER turn the
-  // moment it arrives; the turn that fetched it still reads it whole. High
-  // enough that an ordinary page or search result stays readable for a
-  // follow-up question without an expand_context round.
-  maxInlineChars: 30000,
-  // Hard cap: a result larger than this is stubbed even for the turn that
-  // fetched it, since it would otherwise be resent in full on every remaining
-  // round and can blow the window on its own.
-  maxTurnChars: 120000,
-  // Hard window. If the history is still larger than this many tokens after
-  // compaction -- a long plain-text chat, where there is nothing to stub --
-  // the oldest turns stop being sent (they stay in the transcript), cutting
-  // back to half this size so it moves rarely. 0 disables it.
-  maxHistoryTokens: 100000,
-  // When that window drops turns, summarise them with the chat's model first
-  // and give the model the summary in their place. Off: they are just dropped.
-  llmCompaction: true,
+  // Context compaction. When the free space in the selected model's window
+  // falls below the summary size plus padding, the oldest turns are summarised
+  // and removed until the prompt (summary included) is at or below the target
+  // share of that window. The window itself comes from the model's contextWindow.
+  compactionSummaryTokens: 8192,
+  compactionPadding: 4096,
+  compactionTargetPercent: 33,
   // Name a new chat with the chat's model from its first message, beside the
   // first turn. Off: a chat keeps its first message as its title.
   autoTitle: true,
-  // Output cap for that summary request. Reasoning models spend part of it
-  // thinking before they write, and a reply cut off by the cap is rejected,
-  // so this is headroom; the prompt itself asks for a short summary.
-  compactionMaxTokens: 8192,
   // IANA zone the model is told the date in (and uses for automations). Empty
   // means the server's own zone.
   timezone: '',
@@ -553,13 +524,25 @@ export function createConfigSource(opts: ConfigOptions = {}) {
   let memorySecrets: Secrets = {};
 
   const readFile = (): Record<string, any> => {
-    if (!file) return { ...memory };
-    if (!existsSync(file)) return {};
-    try {
-      return JSON.parse(readFileSync(file, 'utf8'));
-    } catch (err) {
-      throw new Error(`Bad config at ${file}: ${err.message}`);
+    let raw: Record<string, any>;
+    if (!file) raw = { ...memory };
+    else if (!existsSync(file)) return {};
+    else {
+      try {
+        raw = JSON.parse(readFileSync(file, 'utf8'));
+      } catch (err) {
+        throw new Error(`Bad config at ${file}: ${err.message}`);
+      }
     }
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      // A config from before compaction became target-based still loads. Its
+      // summary cap carries over; the old keys are dropped on the next save.
+      if (raw.compactionSummaryTokens === undefined && typeof raw.compactionMaxTokens === 'number') {
+        raw.compactionSummaryTokens = raw.compactionMaxTokens;
+      }
+      for (const key of REMOVED_SETTINGS) delete raw[key];
+    }
+    return raw;
   };
   const writeFile = (obj: Record<string, any>) => {
     if (!file) { memory = obj; return; }
@@ -813,6 +796,12 @@ export class ConfigError extends Error {}
 
 // Keys that are not in DEFAULTS but are still settings.
 const EXTRA_KEYS = new Set(['access']);
+// Settings the target-based compaction replaced. Kept readable for old files
+// (and ignored by validation) so an upgrade does not refuse to start.
+const REMOVED_SETTINGS = new Set([
+  'compactThreshold', 'keepTurns', 'compactMinSaved', 'maxInlineChars', 'maxTurnChars',
+  'maxHistoryTokens', 'llmCompaction', 'compactionMaxTokens'
+]);
 const ENUMS: Record<string, readonly unknown[]> = {
   authMode: [...AUTH_MODES],
   cacheTtl: CACHE_TTLS,
@@ -871,6 +860,7 @@ export function configProblems(raw: Record<string, any>): string[] {
   const cfg: Record<string, any> = { ...raw, ...flattenCatalog(raw) };
   const problems: string[] = [];
   for (const [key, value] of Object.entries(cfg)) {
+    if (REMOVED_SETTINGS.has(key)) continue;
     if (!(key in DEFAULTS) && !EXTRA_KEYS.has(key)) { problems.push(`unknown setting "${key}"`); continue; }
     if (ENUMS[key]) {
       if (!ENUMS[key].includes(value)) problems.push(`${key} must be one of ${ENUMS[key].join(', ')} (got ${JSON.stringify(value)})`);
@@ -890,8 +880,16 @@ export function configProblems(raw: Record<string, any>): string[] {
       continue;
     }
     if (!(key in DEFAULTS)) continue;
-    if (key === 'compactionMaxTokens') {
-      if (!(Number.isInteger(value) && value >= 256)) problems.push('compactionMaxTokens must be a whole number >= 256');
+    if (key === 'compactionSummaryTokens') {
+      if (!(Number.isInteger(value) && value >= 256)) problems.push('compactionSummaryTokens must be a whole number >= 256');
+      continue;
+    }
+    if (key === 'compactionPadding') {
+      if (!(Number.isInteger(value) && value >= 0)) problems.push('compactionPadding must be a whole number >= 0');
+      continue;
+    }
+    if (key === 'compactionTargetPercent') {
+      if (!(Number.isInteger(value) && value >= 1 && value <= 99)) problems.push('compactionTargetPercent must be a whole number from 1 to 99');
       continue;
     }
     if (key === 'sessionTtlDays') {
@@ -923,15 +921,15 @@ export function configProblems(raw: Record<string, any>): string[] {
 // Only the knobs the UI is allowed to change. Secrets stay server-side.
 export const WRITABLE = new Set([
   'model', 'systemPrompt', 'temperature', 'maxTokens', 'maxToolRounds', 'askUserTimeoutSeconds',
-  'cacheTtl', 'cacheMode', 'compactThreshold', 'keepTurns', 'maxInlineChars',
-  'compactMinSaved', 'maxTurnChars', 'maxHistoryTokens', 'timezone', 'theme',
+  'cacheTtl', 'cacheMode', 'timezone', 'theme',
   'toolApproval', 'confirmTools', 'autoApproveTools', 'disabledTools', 'mcpFiles',
   'assistantEnabled', 'assistantModel', 'assistantPrompt', 'assistantReplyPass', 'assistantNoEmDashes',
   'assistantScreenshots', 'assistantCheckIn',
   // The deployment's endpoints and catalog: only the sole user or an admin may
   // send these (see SECRET_PATCH_KEYS in policy.js); keys are write-only.
   'baseUrl', 'apiKey', 'models', 'connectors',
-  'llmCompaction', 'autoTitle', 'compactionMaxTokens', 'expandCharBudget', 'cache', 'reasoningReplay', 'extraBody'
+  'compactionSummaryTokens', 'compactionPadding', 'compactionTargetPercent',
+  'autoTitle', 'expandCharBudget', 'cache', 'reasoningReplay', 'extraBody'
 ]);
 
 // A short tail is enough to tell two keys apart in a list; short keys show none.
