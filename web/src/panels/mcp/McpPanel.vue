@@ -225,26 +225,30 @@ const { isOpen } = usePanel(PANEL.MCP, {
     </div>
 
     <div class="mcp-content">
-      <!-- ---------- the config file ---------- -->
-      <div v-if="page.kind === 'config'" class="sec">
-        <div class="sec-h">Config file <span id="mcpPath" class="usage">{{ where }}</span></div>
-        <textarea id="mcpText" v-model="text" rows="16" spellcheck="false" :readonly="fileLocked" aria-label="MCP config" />
-        <div class="row">
-          <div class="usage">{{ msg }}</div>
-          <div class="no-shrink"><button type="button" :disabled="fileLocked || saving" @click="saveFile">{{ saving ? 'Reconnecting…' : 'Save and reconnect' }}</button></div>
+      <!-- The extra-files field belongs to the config page. Keeping it in this
+           branch preserves the v-if / v-else-if / v-else chain that draws the list. -->
+      <template v-if="page.kind === 'config'">
+        <!-- ---------- the config file ---------- -->
+        <div class="sec">
+          <div class="sec-h">Config file <span id="mcpPath" class="usage">{{ where }}</span></div>
+          <textarea id="mcpText" v-model="text" rows="16" spellcheck="false" :readonly="fileLocked" aria-label="MCP config" />
+          <div class="row">
+            <div class="usage">{{ msg }}</div>
+            <div class="no-shrink"><button type="button" :disabled="fileLocked || saving" @click="saveFile">{{ saving ? 'Reconnecting…' : 'Save and reconnect' }}</button></div>
+          </div>
         </div>
-      </div>
 
-      <div v-if="filesShown" class="sec">
-        <div class="sec-h">Additional MCP files <span class="usage">merged with mcp.json</span></div>
-        <textarea id="mcpFiles" v-model="extraFiles" rows="3" spellcheck="false" :readonly="filesLocked" aria-label="Additional MCP files"
-                  placeholder="D:\Git\my-tools\configs\llama-cpp.mcp.json" />
-        <p class="usage">One path per line, relative to the config folder or absolute. Their servers join the list like mcp.json's own; on a duplicate name, mcp.json wins.</p>
-        <div class="row">
-          <div class="usage">{{ filesMsg }}</div>
-          <div class="no-shrink"><button type="button" :disabled="filesLocked || savingFiles" @click="saveFiles">{{ savingFiles ? 'Reconnecting…' : 'Save files and reconnect' }}</button></div>
+        <div v-if="filesShown" class="sec">
+          <div class="sec-h">Additional MCP files <span class="usage">merged with mcp.json</span></div>
+          <textarea id="mcpFiles" v-model="extraFiles" rows="3" spellcheck="false" :readonly="filesLocked" aria-label="Additional MCP files"
+                    placeholder="D:\Git\my-tools\configs\llama-cpp.mcp.json" />
+          <p class="usage">One path per line, relative to the config folder or absolute. Their servers join the list like mcp.json's own; on a duplicate name, mcp.json wins.</p>
+          <div class="row">
+            <div class="usage">{{ filesMsg }}</div>
+            <div class="no-shrink"><button type="button" :disabled="filesLocked || savingFiles" @click="saveFiles">{{ savingFiles ? 'Reconnecting…' : 'Save files and reconnect' }}</button></div>
+          </div>
         </div>
-      </div>
+      </template>
 
       <!-- ---------- one server's management views ---------- -->
       <template v-else-if="page.kind === 'manage'">
