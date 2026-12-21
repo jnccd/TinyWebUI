@@ -31,6 +31,8 @@ Part of [TinySuite](https://tinysuite.dev). Comes with [TinySearch](https://gith
 
 ---
 
+> **About this fork.** [jnccd/TinyWebUI](https://github.com/jnccd/TinyWebUI) is a personal build of TinyWebUI focused on local llama.cpp/Strata models and personal MCP tool servers. It keeps the upstream local-first design — one SQLite file, no hosted backend — and adds endpoint model discovery with served context windows and automatic history/output budgets, extra MCP config files, context and generation-speed statistics, and sandboxed previews of model-written HTML with an opt-in for scripts and external resources. The upstream documentation below still applies unless noted.
+
 TinyWebUI is the chat interface of [TinySuite](https://tinysuite.dev), a set of small, local-first tools for AI agents. Bring an endpoint (OpenRouter, OpenAI, Groq, Ollama, vLLM, LM Studio, or anything else that speaks the OpenAI API), pick a model and a system prompt, and start working. Chats, documents and tool output stay in one SQLite file on your machine. There is no hosted backend and no account to create, and `npx tinywebui` needs no build step: the page ships prebuilt.
 
 It comes pre-loaded with two TinySuite MCP servers, so a new install can already search the web and remember things:
