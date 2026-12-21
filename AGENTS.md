@@ -35,7 +35,7 @@ server/
   retrieval/     hybrid search engine (BM25 + embeddings, RRF) over any registered corpus
   access/        who is asking (auth_gate.ts), sessions/passwords (auth.ts), roles (policy.ts)
   config/        config loading/saving and the Config type (config.ts), model catalog,
-                 tool-approval rules
+                 model discovery (discovery.ts), tool-approval rules
   automations/   scheduled runs: automation.ts (tool + cron), scheduler.ts
   assistant/     assistants, the personas people talk to in a messenger thread each:
                  assistant.ts (resolving one for a run: prompt, tools, approval preset,
@@ -66,13 +66,14 @@ web/             the page: Vue 3 + TS, built by Vite (vite.config.ts) into dist/
   src/stores/    Pinia: session (who, can()), config, chats (sidebar), chat (the open chat,
                  its run, queue, held input), attachments, panels (PANEL), ui, theme, admin,
                  viewer (the file open in the in-app viewer)
-  src/chat/      ChatView.vue (the chat screen), Markdown.vue (also used by panels), and
+  src/chat/      ChatView.vue (the chat screen), Markdown.vue (also used by panels),
+                 context_usage.ts (the context gauge's numbers), and
                  sidebar/ (chat list with forks under their originals, folders and their
                  instructions (FolderDialog), account menu),
                  transcript/ (turns, activity, approvals, questions, outline, HistoryDialog: what an
                  edit, delete or fork will do, counted, before it is done),
-                 composer/ (input, ComposerBar: the attach, tools and model menus, shared with a question
-                 edited in place; queue, attachments in two lanes, tasks),
+                 composer/ (input, ComposerBar: the attach, tools, model and context menus, shared with a question
+                 edited in place; ContextDetails: the window breakdown and speeds; queue, attachments in two lanes, tasks),
                  viewer/ (FileViewer: images and files over the app, never a new tab)
                  assistant/ (the Assistants list the sidebar swaps in, a thread's
                  MessengerHead, AssistantDialog to make or change one, PersonaAvatar)

@@ -17,6 +17,7 @@ import SaveBar from '../settings/SaveBar.vue';
 import ModelsHome from './ModelsHome.vue';
 import ConnectorEditor from './ConnectorEditor.vue';
 import ModelEditor from './ModelEditor.vue';
+import { discoverInto } from './discover.ts';
 
 type View = 'home' | 'endpoint' | 'connector' | 'model';
 
@@ -29,6 +30,7 @@ const catalogLocked = computed(() => store.catalogLocked || store.readOnly);
 const view = ref<View>('home');
 const editing = ref<ConnectorDraft | ModelDraft | null>(null);
 const testMsg = ref('');
+const discovering = ref(false);
 const content = ref<HTMLElement>();
 
 const title = computed(() => {
@@ -101,6 +103,18 @@ async function testDefault() {
   } catch (err) { testMsg.value = err.message; }
 }
 
+async function discoverDefault() {
+  if (!draft.value) return;
+  discovering.value = true;
+  testMsg.value = 'listing models…';
+  try {
+    testMsg.value = await discoverInto(draft.value, {
+      connector: '', id: 'default', baseUrl: draft.value.form.baseUrl, apiKey: draft.value.form.apiKey
+    });
+  } catch (err) { testMsg.value = err.message; }
+  finally { discovering.value = false; }
+}
+
 const { isOpen } = usePanel(PANEL.MODELS, {
   // Each visit starts on the list; edits in progress are kept by the draft, not by the view.
   onOpen: () => { show('home'); return store.open(); },
@@ -128,7 +142,7 @@ const { isOpen } = usePanel(PANEL.MODELS, {
             <input id="apiKey" v-model="draft.form.apiKey" type="password" autocomplete="new-password" spellcheck="false" :disabled="locked('apiKey')" :title="why('apiKey')"
                    :placeholder="draft.defaultKey.set ? `set (…${draft.defaultKey.hint}) — blank keeps it` : 'optional'">
             <small>{{ draft.defaultKey.set ? 'Write-only. Blank keeps the current key.' : 'Optional: leave blank for a server that needs none.' }}</small></div>
-          <div class="cfg-actions span-2"><button type="button" :disabled="locked('baseUrl')" @click="testDefault">Test connection</button><span class="head-status">{{ testMsg }}</span></div>
+          <div class="cfg-actions span-2"><button type="button" :disabled="locked('baseUrl') || discovering" @click="testDefault">Test connection</button><button type="button" :disabled="locked('baseUrl') || discovering" @click="discoverDefault">Discover models</button><span class="head-status">{{ testMsg }}</span></div>
         </div>
       </section>
 

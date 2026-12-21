@@ -1,5 +1,6 @@
 import { json, readJson, oneOf } from '../http.ts';
 import { isClosed, enabledEntries, publicEntry, findConnector } from '../config/models.ts';
+import { discoverModels } from '../config/discovery.ts';
 import { modelsFor, SECRET_PATCH_KEYS } from '../access/policy.ts';
 import { audit } from '../audit.ts';
 import { setOverride } from '../config/approval.ts';
@@ -7,7 +8,7 @@ import { actor } from '../access/auth_gate.ts';
 import { FEATURE } from '../../shared/features.ts';
 import type { Route, RouteDeps } from './types.ts';
 import type { McpHub } from '../mcp.ts';
-import type { ConfigReply, ToolBrief } from '../../shared/api.ts';
+import type { ConfigReply, DiscoverReply, ToolBrief } from '../../shared/api.ts';
 
 interface ProviderModel { id: string; name: string | null }
 interface ModelList { supported: boolean; models: ProviderModel[]; error?: string }
@@ -110,6 +111,21 @@ export function settingsRoutes({ config, configFor, hub, saveConfig, toolsView }
       } catch (err) {
         return json(res, 200, { ok: false, error: err.message });
       }
+    } },
+
+    // Models hosted by an endpoint, with the context windows they report. The
+    // page adds the missing entries to its draft and fills each window; nothing
+    // is saved until the admin saves the settings page.
+    { method: 'POST', path: /^\/api\/connectors\/discover$/, feature: FEATURE.SETTINGS, handle: async ({ req, res, auth }) => {
+      if (!auth.isAdmin) return json(res, 403, { error: 'only an admin can discover models' });
+      const body = await readJson(req);
+      const cfg = config();
+      const text = (v: unknown) => (typeof v === 'string' ? v : '');
+      const stored = text(body.id) && body.id !== 'default' ? findConnector(cfg, text(body.id)) : { baseUrl: cfg.baseUrl, apiKey: cfg.apiKey };
+      const baseUrl = String(text(body.baseUrl) || stored?.baseUrl || '').replace(/\/+$/, '');
+      const apiKey = text(body.apiKey) || stored?.apiKey || '';
+      if (!/^https?:\/\//.test(baseUrl)) return json(res, 400, { error: 'baseUrl must be an http(s) URL' });
+      return json(res, 200, await discoverModels(baseUrl, apiKey) satisfies DiscoverReply);
     } },
 
     // The grouped view behind the tools panel: built-ins, and every MCP

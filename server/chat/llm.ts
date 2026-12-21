@@ -6,7 +6,8 @@ import type { PrefixFingerprint, StoredUsage } from '../store/usage.ts';
 import type { Config } from '../config/config.ts';
 import type { McpHub } from '../mcp.ts';
 import type { AskOutcome, AskRequest } from '../tools/types.ts';
-import type { ChatMessage, Emit, Picture, ReasoningDetail, RequestBody, ToolCall, ToolDef, Usage } from '../harness/types.ts';
+import type { ChatMessage, Emit, Picture, ReasoningDetail, RequestBody, ToolCall, ToolDef, Usage, UpstreamTimings } from '../harness/types.ts';
+import { inputTokens, outputTokens, type UsageTimings } from '../../shared/usage.ts';
 import { toolExecutor, type Approve, type Hooks } from './tool_executor.ts';
 import { ASK_USER } from '../tools/ask_tool.ts';
 import { openTasksNote } from '../tools/task_tool.ts';
@@ -19,7 +20,7 @@ import { harnessBlock, budgetFooter } from '../harness/prompt.ts';
 import { isOpenRouter, post, streamChunks, retryDelay, sleep, STREAM_RETRIES, StreamError } from '../harness/provider.ts';
 import { EVENT, type RetryInfo } from '../../shared/events.ts';
 import {
-  digest, planEpoch, applyEpoch, planWindow, windowRows, estimateTokens, estimateToolTokens
+  digest, planEpoch, applyEpoch, planWindow, windowRows, estimateTokens, estimateToolTokens, contextHistoryLimit
 } from './compact.ts';
 
 /**
@@ -105,10 +106,13 @@ export async function runChat({
   // A thread with an assistant (assistant/assistant.ts): its own approval
   // rule and memory identity, and a last request that turns the work into a
   // short message. null for an ordinary chat.
-  assistant = null
+  assistant = null,
+  // The model's own context window (from discovery or the catalog): history is
+  // capped to what remains after the prompt, tools and the output reservation.
+  contextWindow = null
 }: {
   cfg: Config; chatId: string; store: Store; tools: ToolDef[]; hub: McpHub; emit: Emit; signal?: AbortSignal; entryId?: string | null;
-  historyFromSeq?: number | null; unattended?: boolean; approve?: Approve | null; hooks?: Hooks;
+  historyFromSeq?: number | null; unattended?: boolean; approve?: Approve | null; hooks?: Hooks; contextWindow?: number | null;
   takeInput?: (() => string[] | Promise<string[]>) | null; askUser?: ((request: AskRequest) => Promise<AskOutcome>) | null;
   assistant?: AssistantRun | null;
 }): Promise<(AssistantMessage | NewMessage)[]> {
@@ -181,7 +185,25 @@ export async function runChat({
   // The hard window, for when stubbing is not enough: a long conversation of
   // plain text has nothing for an epoch to shrink. Checked after the epoch so
   // it only ever moves when compaction has already done what it can.
-  const maxHistory = cfg.maxHistoryTokens || 0;
+  //
+  // The global setting is a ceiling. A model whose window was discovered also
+  // gets its own, smaller limit: the window must still hold the system prompt,
+  // the tool definitions and room for the answer. Without this, a window of
+  // 131k and a hard limit of 131k could only hold history, and the request
+  // would overflow before the model wrote a word.
+  const cpBefore = checkpoint();
+  const fixedTokens = estimateTokens([
+    { content: cfg.systemPrompt }, { content: harness }, { content: instructions || '' },
+    { content: cpBefore ? checkpointSection(cpBefore.summary) : '' }
+  ]) + estimateToolTokens(tools);
+  const contextLimit = contextHistoryLimit(contextWindow, cfg.maxTokens, fixedTokens);
+  const globalHistory = cfg.maxHistoryTokens || 0;
+  // A known window with nothing left after the fixed parts still engages the
+  // window (with one token of budget), so the global ceiling cannot override
+  // the model's own limit. Only an unknown window leaves the global in charge.
+  const maxHistory = Number(contextWindow) > 0
+    ? Math.min(globalHistory > 0 ? globalHistory : Infinity, Math.max(1, contextLimit))
+    : globalHistory;
   const cut = planWindow(rows, {
     maxTokens: maxHistory, targetTokens: Math.floor(maxHistory / 2), keepTurns, toWire
   });
@@ -323,6 +345,42 @@ function rememberChain(chatId: string, chain: string[]) {
   if (lastChains.size > MAX_CHAINS) lastChains.delete(lastChains.keys().next().value!);
 }
 
+const positive = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null);
+
+/**
+ * The round's timing as the endpoint reported it, or as measured around the
+ * stream. llama.cpp reports prompt processing and decode separately and
+ * excludes the first token from its decode count; for everyone else the
+ * first byte is the end of prefill and the rest is decode.
+ */
+function roundTimings({ startedAt, firstTokenAt, finishedAt, server, usage }: {
+  startedAt: number; firstTokenAt: number; finishedAt: number; server: UpstreamTimings | null; usage: Usage | null;
+}): UsageTimings {
+  const promptN = positive(server?.prompt_n) ?? inputTokens(usage ?? {});
+  const predictedN = positive(server?.predicted_n) ?? outputTokens(usage ?? {});
+  const measuredPrefill = Math.max(0, firstTokenAt - startedAt);
+  const measuredDecode = Math.max(0, finishedAt - firstTokenAt);
+  const promptMs = positive(server?.prompt_ms) ?? (measuredPrefill > 0 ? measuredPrefill : null);
+  const decodeMs = positive(server?.predicted_ms) ?? (measuredDecode > 0 ? measuredDecode : null);
+  const promptTps = positive(server?.prompt_per_second) ?? (promptMs && promptN ? promptN * 1000 / promptMs : null);
+  const decodeTps = positive(server?.predicted_per_second) ?? (decodeMs && predictedN ? predictedN * 1000 / decodeMs : null);
+  const reported = Boolean(server && (positive(server.prompt_ms) || positive(server.predicted_ms)));
+  return {
+    ...(startedAt ? { startedAt } : {}),
+    ...(firstTokenAt ? { firstTokenAt } : {}),
+    ...(finishedAt ? { finishedAt } : {}),
+    ...(startedAt && finishedAt ? { totalMs: Math.max(0, finishedAt - startedAt) } : {}),
+    ...(promptMs ? { prefillMs: promptMs } : {}),
+    ...(decodeMs ? { decodeMs } : {}),
+    ...(promptN ? { prefillTokens: promptN } : {}),
+    ...(predictedN ? { decodeTokens: predictedN } : {}),
+    ...(promptTps ? { prefillTps: promptTps } : {}),
+    ...(decodeTps ? { decodeTps } : {}),
+    ...(positive(server?.cache_n) ? { cachedTokens: positive(server?.cache_n)! } : {}),
+    source: reported ? 'provider' : 'measured'
+  };
+}
+
 export function prefixFingerprint(body: Pick<RequestBody, 'tools' | 'messages'>, previous: string[] | undefined): PrefixFingerprint {
   const h = createHash('sha256');
   h.update(JSON.stringify(body.tools || []));
@@ -347,8 +405,13 @@ async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled,
 }): Promise<AssistantMessage> {
   let input: InputEstimate | undefined;
   let prefix: PrefixFingerprint | undefined;
+  let startedAt = 0;
+  let firstTokenAt = 0;
+  let finishedAt = 0;
+  let serverTimings: UpstreamTimings | null = null;
   const request = () => post(cfg, { turn: messages, tools, lastCall, epochIndex, chatId, pictures,
     onRequest: (body) => {
+      startedAt = Date.now();
       input = attributeRequest(body, attributionContext);
       prefix = prefixFingerprint(body, lastChains.get(chatId));
       // Marks a break we chose (see swapsStubThisTurn), so Statistics doesn't
@@ -377,6 +440,7 @@ async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled,
   for (let attempt = 0; ; attempt++) {
     content = ''; reasoning = ''; reasoningDetails = []; toolCalls = [];
     usage = null; provider = null; finishReason = null;
+    startedAt = 0; firstTokenAt = 0; finishedAt = 0; serverTimings = null;
     const dashes = plain ? emDashFilter() : null;
     // post() has already spent its own retries on anything before the stream.
     const res = await request();
@@ -384,6 +448,7 @@ async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled,
       for await (const chunk of streamChunks(res)) {
         if (chunk.usage) usage = chunk.usage;
         if (chunk.provider) provider = chunk.provider;
+        if (chunk.timings && typeof chunk.timings === 'object') serverTimings = chunk.timings;
         // A failure after the 200 arrives in-band: an `error` object, or a choice
         // that finishes with reason "error". Either way the round did not happen.
         const finish = chunk.choices?.[0]?.finish_reason;
@@ -396,6 +461,7 @@ async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled,
         // Reasoning is spelled differently per provider: `reasoning` on OpenRouter,
         // `reasoning_content` on DeepSeek/Qwen. Both are plain text deltas.
         const think = delta.reasoning ?? delta.reasoning_content;
+        if (!firstTokenAt && (think || delta.content || delta.tool_calls?.length || delta.reasoning_details?.length)) firstTokenAt = Date.now();
         if (think) {
           reasoning += think;
           emit({ type: EVENT.REASONING, delta: think });
@@ -421,6 +487,8 @@ async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled,
       }
       const rest = dashes?.flush();
       if (rest) emit({ type: EVENT.TEXT, delta: rest });
+      finishedAt = Date.now();
+      if (!firstTokenAt) firstTokenAt = finishedAt;
       break;
     } catch (err) {
       if (signal?.aborted) throw err;
@@ -480,9 +548,11 @@ async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled,
   // so a reopened chat can still show what each round cost and how much of it
   // was a cache read. Without that there is no way to tell whether any of the
   // caching or compaction work here is actually paying off.
+  const timing = roundTimings({ startedAt, firstTokenAt, finishedAt, server: serverTimings, usage });
   assistant.usage = {
     ...(usage || {}),
     attribution,
+    timings: timing,
     ...(prefix ? { prefix } : {}),
     ...(provider ? { provider } : {}),
     ...(usage?.cost != null && isOpenRouter(cfg) && usage.cost_currency == null ? { cost_currency: 'USD' } : {})

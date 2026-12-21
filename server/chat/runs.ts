@@ -272,6 +272,7 @@ export function createRuns(app: RunsApp) {
           ? tools.filter((t) => (assistant ? toolAllowed(assistant.tools, t.function.name, serverOf) : t.function.name !== REACT)) : [];
         await runChat({
           cfg, entryId: entry?.id ?? null, chatId: chat.id, store, tools: offered, hub: app.hub, emit, signal: run.ac.signal, historyFromSeq, unattended, approve, takeInput, askUser,
+          contextWindow: entry?.contextWindow ?? null,
           assistant: assistant && {
             policy: approvalPolicy(assistant.approval, app.hub), screenshots: assistant.screenshots, plain: assistant.plain,
             replyPass: assistant.replyPass, persona: assistant.memory === 'own' ? assistant.id : null

@@ -73,6 +73,8 @@ export interface Config {
   autoApproveTools: string[];
   expandCharBudget: number;
   disabledTools: string[];
+  /** Other Claude-Desktop-shaped mcp.json files merged with mcp.json, in order. */
+  mcpFiles: string[];
   assistantEnabled: boolean;
   assistantModel: string;
   assistantPrompt: string;
@@ -323,6 +325,11 @@ export const DEFAULTS: Omit<Config, 'access'> = {
   // is offered to the model; a server can still be reached by name, so this
   // is a per-tool block, not a substitute for disabling the whole server.
   disabledTools: [],
+  // Extra MCP server maps to merge after mcp.json. Each is read as
+  // { mcpServers: {...} } (a bare map also works) and is read-only here: save
+  // changes in that file. Paths are relative to the config folder unless
+  // absolute. On a duplicate name, mcp.json wins and the extra entry is ignored.
+  mcpFiles: [],
   // Assistants: personas each person talks to in a messenger-style thread of
   // their own (server/assistant/, the assistants table). Off hides them all
   // from everyone and pauses their check-ins; the threads are kept.
@@ -661,6 +668,52 @@ export function createConfigSource(opts: ConfigOptions = {}) {
     return readFileSync(mcpFile, 'utf8');
   };
 
+  /** Paths of the extra maps, resolved against the folder the config lives in. */
+  const extraMcpFiles = (): string[] => {
+    try {
+      const cfg = load({ persistSecret: false });
+      return Array.isArray(cfg.mcpFiles) ? cfg.mcpFiles.map((p) => resolve(dirname(file || CONFIG_FILE), String(p))) : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const readExtraMcp = (path: string, strict: boolean): McpServers => {
+    try {
+      if (!existsSync(path)) throw new Error('file not found');
+      const parsed = JSON.parse(readFileSync(path, 'utf8'));
+      const servers = parsed?.mcpServers ?? parsed;
+      if (!servers || typeof servers !== 'object' || Array.isArray(servers)) throw new Error('must contain an object of mcpServers');
+      return servers as McpServers;
+    } catch (err) {
+      if (strict) throw new Error(`${path}: ${(err as Error).message}`);
+      log.warn(`mcp file ${path} ignored: ${(err as Error).message}`);
+      return {};
+    }
+  };
+
+  /**
+   * mcp.json (or the code servers, or the defaults) plus each extra file. The
+   * earlier entry wins on a name clash: mcp.json is the one the UI edits, so
+   * an included file can add servers but never silently replace one there.
+   */
+  const mergedMcpServers = (strict = false): McpServers => {
+    const parsed = JSON.parse(readMcp());
+    const base = parsed?.mcpServers ?? parsed;
+    if (!base || typeof base !== 'object' || Array.isArray(base)) throw new Error('mcp.json must contain an object of mcpServers');
+    const out: McpServers = { ...base };
+    for (const path of extraMcpFiles()) {
+      for (const [name, spec] of Object.entries(readExtraMcp(path, strict))) {
+        if (Object.hasOwn(out, name)) {
+          log.warn(`mcp server "${name}" in ${path} is already defined; keeping the earlier entry`);
+          continue;
+        }
+        out[name] = spec;
+      }
+    }
+    return out;
+  };
+
   return {
     load,
     save,
@@ -669,10 +722,9 @@ export function createConfigSource(opts: ConfigOptions = {}) {
       keyClasses: Object.fromEntries([...WRITABLE, ...FILE_ONLY].map((k) => [k, keyClass(k, lockedNow())]))
     }),
     lockedKeys: () => new Set(lockedNow()),
-    /** The raw mcp.json (or code) server map, throwing on bad JSON -- for tooling that must not guess. */
+    /** The merged server map, throwing on bad JSON or a bad extra file -- for tooling that must not guess. */
     strictMcpServers(): McpServers {
-      const parsed = JSON.parse(readMcp());
-      return parsed.mcpServers || parsed;
+      return mergedMcpServers(true);
     },
     /** Users pinned in code's access.users: admins cannot overrule these. */
     codeAccessUsers: (): NonNullable<AccessConfig['users']> => ({ ...(code.access?.users || {}) }),
@@ -707,13 +759,14 @@ export function createConfigSource(opts: ConfigOptions = {}) {
     },
     /** Raw text of mcp.json, so the editor round-trips comments-free but verbatim. */
     readMcpFile: readMcp,
+    /** Resolved extra mcp.json paths, for the file watcher. */
+    mcpExtraPaths: extraMcpFiles,
     loadMcpServers(): McpServers {
       try {
-        const parsed = JSON.parse(readMcp());
         // Accept both {"mcpServers": {...}} and a bare {...} map.
-        return parsed.mcpServers || parsed || {};
+        return mergedMcpServers();
       } catch (err) {
-        log.error(`${mcpFile} is not valid JSON: ${err.message}`);
+        log.error(`MCP servers unavailable: ${err.message}`);
         return {};
       }
     },
@@ -732,7 +785,7 @@ export function createConfigSource(opts: ConfigOptions = {}) {
       if (identity.length) throw new Error(identity.join('; '));
       // Headers and env here can hold tokens: owner-only, like the config.
       writeAtomic(mcpFile, text.endsWith('\n') ? text : text + '\n');
-      return servers;
+      return mergedMcpServers();
     },
   };
 }
@@ -836,6 +889,12 @@ export function configProblems(raw: Record<string, any>): string[] {
       if (!(Number.isInteger(value) && value >= 0)) problems.push('askUserTimeoutSeconds must be a whole number of seconds >= 0 (0: no timeout)');
       continue;
     }
+    if (key === 'mcpFiles') {
+      if (!Array.isArray(value) || value.some((p) => typeof p !== 'string' || !p.trim())) {
+        problems.push('mcpFiles must be a list of file paths');
+      }
+      continue;
+    }
     const want = kind(DEFAULTS[key as keyof typeof DEFAULTS]);
     const got = kind(value);
     // A null default is an optional number (temperature, maxTokens).
@@ -852,7 +911,7 @@ export const WRITABLE = new Set([
   'model', 'systemPrompt', 'temperature', 'maxTokens', 'maxToolRounds', 'askUserTimeoutSeconds',
   'cacheTtl', 'cacheMode', 'compactThreshold', 'keepTurns', 'maxInlineChars',
   'compactMinSaved', 'maxTurnChars', 'maxHistoryTokens', 'timezone', 'theme',
-  'toolApproval', 'confirmTools', 'autoApproveTools', 'disabledTools',
+  'toolApproval', 'confirmTools', 'autoApproveTools', 'disabledTools', 'mcpFiles',
   'assistantEnabled', 'assistantModel', 'assistantPrompt', 'assistantReplyPass', 'assistantNoEmDashes',
   'assistantScreenshots', 'assistantCheckIn',
   // The deployment's endpoints and catalog: only the sole user or an admin may

@@ -1,16 +1,19 @@
 <script setup lang="ts">
 /** One round's usage, or a turn's total: tokens in and out, and what the cache did. */
 import { computed } from 'vue';
-import { tally, type RawUsage } from '../../../../shared/usage.ts';
+import { tally, timingTally, type RawUsage } from '../../../../shared/usage.ts';
 
 const props = defineProps<{ raws: RawUsage[], label?: string }>();
 const fmt = (n: number) => n.toLocaleString('en-US');
+const tps = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: n >= 100 ? 0 : 1 });
 
 const text = computed(() => {
   const u = tally(props.raws);
   const bits: string[] = [];
   if (props.label) bits.push(props.label);
   bits.push(`${fmt(u.in)} in`, `${fmt(u.out)} out`);
+  const timing = timingTally(props.raws);
+  if (timing.decodeTps) bits.push(`${tps(timing.decodeTps)} tk/s`);
   if (u.cached) bits.push(`${fmt(u.cached)} cached (${u.in ? Math.round((u.cached / u.in) * 100) : 0}%)`);
   if (u.written) bits.push(`${fmt(u.written)} written`);
   if (u.discount) bits.push(`cache saved ${u.discount.toFixed(4)}`);

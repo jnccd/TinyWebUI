@@ -1,5 +1,5 @@
 import { json, readJson, UPLOAD_LIMIT } from '../http.ts';
-import { LockedError } from '../config/config.ts';
+import { ConfigError, LockedError } from '../config/config.ts';
 import { fingerprint } from '../access/policy.ts';
 import { actor } from '../access/auth_gate.ts';
 import { toolList } from './settings.ts';
@@ -12,7 +12,7 @@ import type { McpFileReply, McpSaveReply } from '../../shared/api.ts';
 
 const log = logger('mcp');
 
-export function mcpRoutes({ auditMcp, config, hub, source, swapHub, toolsView }: Pick<RouteDeps, 'auditMcp' | 'config' | 'hub' | 'source' | 'swapHub' | 'toolsView'>): Route[] {
+export function mcpRoutes({ auditMcp, config, hub, saveConfig, source, swapHub, toolsView }: Pick<RouteDeps, 'auditMcp' | 'config' | 'hub' | 'saveConfig' | 'source' | 'swapHub' | 'toolsView'>): Route[] {
 
   /** Writes mcp.json (audited), then reconnects. A locked or invalid file is the caller's error. */
   const saveAndReconnect = async (res: ServerResponse, text: string, auth: Auth) => {
@@ -42,6 +42,25 @@ export function mcpRoutes({ auditMcp, config, hub, source, swapHub, toolsView }:
       return json(res, 200, { tools: toolList(hub()), mcpErrors: hub().errors } satisfies McpSaveReply);
     } },
 
+    // Extra Claude-Desktop-shaped MCP files to merge with mcp.json. The list is
+    // a config setting (so the config file alone reproduces the instance), and
+    // changing it reconnects the hub just as saving mcp.json does.
+    { method: 'POST', path: /^\/api\/mcp\/files$/, feature: FEATURE.MCP, handle: async ({ req, res, auth }) => {
+      if (!auth.isAdmin) return json(res, 403, { error: 'only an admin can change the additional MCP files' });
+      const { files } = await readJson(req);
+      if (!Array.isArray(files) || files.some((p) => typeof p !== 'string' || !p.trim())) {
+        return json(res, 400, { error: 'files must be a list of paths' });
+      }
+      try {
+        saveConfig({ mcpFiles: files.map((p: string) => p.trim()) }, actor(auth));
+        await swapHub(source.loadMcpServers());
+      } catch (err) {
+        return json(res, err instanceof LockedError ? 409 : err instanceof ConfigError ? 400 : 500, { error: err.message });
+      }
+      log.info(`reloaded: ${hub().tools.length} tool(s)`);
+      return json(res, 200, toolsView());
+    } },
+
     // Disabling a server tears its connection down rather than filtering its
     // tools out client-side: an unwanted server is one fewer child process or
     // open connection, not just one the model happens not to be offered.
@@ -54,6 +73,9 @@ export function mcpRoutes({ auditMcp, config, hub, source, swapHub, toolsView }:
         servers = parsed.mcpServers || parsed;
       } catch (err) {
         return json(res, 500, { error: `mcp.json is not valid JSON: ${err.message}` });
+      }
+      if (!servers[name] && source.loadMcpServers()[name]) {
+        return json(res, 409, { error: `"${name}" comes from an additional MCP file; change or remove it there` });
       }
       if (!servers[name]) return json(res, 404, { error: `no such server "${name}"` });
       servers[name] = { ...servers[name], disabled: Boolean(disabled) };

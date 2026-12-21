@@ -143,11 +143,28 @@ export interface RequestPlan {
 /** A picture as tools hand it over: base64 data and its type, already checked as showable. */
 export interface Picture { mime: string; data: string }
 
+/**
+ * llama.cpp's per-request timings, on the final stream chunk beside usage.
+ * Its prompt_n is the processed prompt (cached tokens excluded), which is what
+ * its prompt_per_second is computed over.
+ */
+export interface UpstreamTimings {
+  prompt_n?: number;
+  prompt_ms?: number;
+  prompt_per_second?: number;
+  predicted_n?: number;
+  predicted_ms?: number;
+  predicted_per_second?: number;
+  cache_n?: number;
+  [key: string]: unknown;
+}
+
 /** One parsed `data:` line of the completion stream. */
 export interface Chunk {
   usage?: Usage;
   provider?: string;
   error?: { message?: string };
+  timings?: UpstreamTimings;
   choices?: {
     finish_reason?: string | null;
     delta?: {

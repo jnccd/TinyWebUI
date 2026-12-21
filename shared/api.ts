@@ -42,6 +42,8 @@ export interface MeReply {
   modelChoices: number | null;
   model: string | null;
   modelLabel: string | null;
+  /** The open/current model's context window, when its endpoint or catalog knows it. */
+  modelContextWindow: number | null;
   /** What the admin left on for this model; both default to on. */
   modelImages: boolean;
   modelTools: boolean;
@@ -129,6 +131,24 @@ export interface ToolBrief {
   parameters?: Record<string, unknown>;
 }
 
+/* ---------- model discovery: POST /api/connectors/discover ---------- */
+
+/** One model an OpenAI-compatible endpoint lists, with what it says about its context length. */
+export interface DiscoveredModel {
+  id: string;
+  label?: string;
+  contextWindow?: number;
+  maxOutputTokens?: number;
+  /** Whether its model list says it reads images; absent when it does not say. */
+  images?: boolean;
+}
+
+export interface DiscoverReply {
+  supported: boolean;
+  models: DiscoveredModel[];
+  error?: string;
+}
+
 /* ---------- mcp.json: GET and POST /api/mcp ---------- */
 
 export interface McpFileReply {
@@ -161,6 +181,8 @@ export interface ModelEntryView {
   temperature?: number | null;
   maxTokens?: number | null;
   maxToolRounds?: number;
+  /** The model's context window in tokens, as its endpoint reports it. */
+  contextWindow?: number;
   cacheMode?: CacheMode;
   cacheTtl?: CacheTtl;
   extraBody?: Record<string, unknown>;
@@ -271,6 +293,8 @@ export interface ConfigReply {
   timezone?: string;
   toolApproval?: ToolApproval;
   disabledTools?: string[];
+  /** Other Claude-Desktop-shaped mcp.json files merged with mcp.json. */
+  mcpFiles?: string[];
   frozen?: boolean;
   /** Keys set in code: shown, never posted. */
   lockedKeys?: string[];

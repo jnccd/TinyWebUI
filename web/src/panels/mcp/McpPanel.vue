@@ -158,6 +158,29 @@ const msg = ref('');
 const saving = ref(false);
 watch(() => config.mcp, (m) => { if (m) text.value = m.text; }, { immediate: true });
 const fileLocked = computed(() => Boolean(config.mcp?.locked));
+
+// Extra Claude-Desktop-shaped MCP files merged with mcp.json. Kept as one
+// path per line; the server resolves relative paths against the config folder.
+const extraFiles = ref('');
+const filesMsg = ref('');
+const savingFiles = ref(false);
+const filesShown = computed(() => session.me.isAdmin && config.cfg?.mcpFiles !== undefined);
+const filesLocked = computed(() => config.readOnly || config.isLocked('mcpFiles') || Boolean(config.cfg?.frozen));
+watch(() => config.cfg?.mcpFiles, (files) => { extraFiles.value = (files || []).join('\n'); }, { immediate: true });
+async function saveFiles() {
+  savingFiles.value = true;
+  filesMsg.value = '';
+  try {
+    const files = extraFiles.value.split(/\r?\n/).map((p) => p.trim()).filter(Boolean);
+    await api.post<ToolsReply>('/api/mcp/files', { files });
+    await Promise.all([config.load(), config.loadTools()]);
+    filesMsg.value = 'connected';
+  } catch (err) {
+    filesMsg.value = err.message;
+  } finally {
+    savingFiles.value = false;
+  }
+}
 const where = computed(() => {
   const m = config.mcp;
   if (!m) return config.mcpError;
@@ -209,6 +232,17 @@ const { isOpen } = usePanel(PANEL.MCP, {
         <div class="row">
           <div class="usage">{{ msg }}</div>
           <div class="no-shrink"><button type="button" :disabled="fileLocked || saving" @click="saveFile">{{ saving ? 'Reconnecting…' : 'Save and reconnect' }}</button></div>
+        </div>
+      </div>
+
+      <div v-if="filesShown" class="sec">
+        <div class="sec-h">Additional MCP files <span class="usage">merged with mcp.json</span></div>
+        <textarea id="mcpFiles" v-model="extraFiles" rows="3" spellcheck="false" :readonly="filesLocked" aria-label="Additional MCP files"
+                  placeholder="D:\Git\my-tools\configs\llama-cpp.mcp.json" />
+        <p class="usage">One path per line, relative to the config folder or absolute. Their servers join the list like mcp.json's own; on a duplicate name, mcp.json wins.</p>
+        <div class="row">
+          <div class="usage">{{ filesMsg }}</div>
+          <div class="no-shrink"><button type="button" :disabled="filesLocked || savingFiles" @click="saveFiles">{{ savingFiles ? 'Reconnecting…' : 'Save files and reconnect' }}</button></div>
         </div>
       </div>
 

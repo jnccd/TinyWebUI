@@ -532,6 +532,10 @@ export function configSchema() {
   properties.authMode = { enum: [...AUTH_MODES], 'x-change': 'file-only' };
   properties.toolApproval = { enum: TOOL_APPROVALS, 'x-change': 'editable (UI writes it back here)' };
   properties.trustedProxyCidrs = { type: 'array', items: { type: 'string' }, 'x-change': 'file-only' };
+  properties.mcpFiles = {
+    type: 'array', items: { type: 'string' }, 'x-change': 'editable (UI writes it back here)',
+    description: 'Other Claude-Desktop-shaped mcp.json files merged with mcp.json. Relative paths are from the config folder; mcp.json wins on a name clash.'
+  };
   const featureList = { oneOf: [{ const: '*' }, { type: 'array', items: { enum: FEATURES }, uniqueItems: true }] };
   const role = {
     type: 'object', additionalProperties: false,
@@ -597,6 +601,7 @@ export function configSchema() {
       temperature: num,
       maxTokens: num,
       maxToolRounds: { type: 'integer', minimum: 0 },
+      contextWindow: { type: 'integer', minimum: 1, description: 'The model\'s context window in tokens, from its endpoint or entered by hand. History is trimmed to fit it along with the prompt, tools and max output.' },
       cacheMode: { enum: CACHE_MODES },
       cacheTtl: { enum: CACHE_TTLS },
       reasoningReplay: { enum: REASONING_REPLAY },

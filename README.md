@@ -77,6 +77,10 @@ Open <http://127.0.0.1:7777> and create the first account with a password of at 
 
 A connector that needs a key takes `"apiKey": "${NAME}"`, filled in from the environment, or the key typed into Settings.
 
+**Discover models** on a connection reads that endpoint's `/models` (and llama.cpp's `/props` when needed) and adds every model it lists with its served context window. A suggested **Max output tokens** is filled from the endpoint's own output limit, or a quarter of the window, capped at 8,192. The context window is also used as a per-model ceiling when history is trimmed: after the system prompt, tool definitions and the output reservation, only what is left may be sent. **Hard history limit (tokens)** remains the global ceiling over that.
+
+Extra MCP files use the same server-map shape as `mcp.json`. List them under `mcpFiles` in `tinywebui.config.json` (the MCP page's Config file view also saves this list) and they are merged after `mcp.json`; on a duplicate server name, `mcp.json` wins.
+
 With accounts, a role decides what its people may use (features, models, what they may personalise) and, under Settings → People & roles, what their chats run with: its own prompt (which replaces the system prompt), default model, temperature, token and tool-turn limits, question timeout and tool approval. A value left blank keeps the global one. The prompt, temperature, token and tool-turn limits and tool approval can also be set for one model at a time, over the role's own. In the file these are `access.roles.<name>.settings` and `access.roles.<name>.modelSettings.<model id>`:
 
 ```json

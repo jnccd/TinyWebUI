@@ -61,6 +61,8 @@ export type ConnectorDraft = {
 export type ModelDraft = {
   key: string, id: string, label: string, description: string, model: string, connector: string,
   enabled: boolean, images: boolean, tools: boolean,
+  /** The served window in tokens; '' when unknown. */
+  contextWindow: string,
   overrides: Record<string, string>,
   /** values: the word each level is sent as, '' for its own name. */
   thinking: { level: string, send: string, picks: string[], values: Record<string, string> }
@@ -98,6 +100,7 @@ export function modelDraft(m: Partial<ModelEntryView> = {}): ModelDraft {
     // images off, and still do (takesImages in config/models.ts).
     images: m.images ?? !(m.tags?.length && !m.tags.includes('vision')),
     tools: m.tools !== false,
+    contextWindow: m.contextWindow == null ? '' : String(m.contextWindow),
     overrides,
     // A model without thinking settings starts with Default ticked, so offering
     // a level keeps it; a saved fixed level (no choices) stays fixed.
@@ -193,7 +196,8 @@ function readModel(m: ModelDraft) {
     ...(m.label.trim() ? { label: m.label.trim() } : {}),
     ...(m.description.trim() ? { description: m.description.trim() } : {}),
     ...(m.model.trim() ? { model: m.model.trim() } : {}),
-    ...(m.connector ? { connector: m.connector } : {})
+    ...(m.connector ? { connector: m.connector } : {}),
+    ...(m.contextWindow.trim() ? { contextWindow: Number(m.contextWindow) } : {})
   };
   if (!m.images) out.images = false;
   if (!m.tools) out.tools = false;

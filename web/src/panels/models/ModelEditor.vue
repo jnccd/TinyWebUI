@@ -90,6 +90,11 @@ function togglePick(v: string, on: boolean) {
           <select :id="fid('conn')" v-model="model.connector" :disabled="locked"><option v-for="c in choices" :key="c.value" :value="c.value">{{ c.label }}</option></select>
           <small>Where its requests go.</small>
         </div>
+        <div>
+          <label :for="fid('context')">Context window (tokens)</label>
+          <input :id="fid('context')" v-model="model.contextWindow" type="number" min="1" step="1024" placeholder="Unknown" :disabled="locked">
+          <small>Discovered from the endpoint. History is trimmed to fit it alongside the prompt, tools and max output.</small>
+        </div>
       </div>
     </section>
 

@@ -4,12 +4,15 @@ import { ref, useId } from 'vue';
 import Icon from '../../ui/Icon.vue';
 import { api } from '../../core/api.ts';
 import type { ConnectorDraft, Draft } from '../settings/draft.ts';
+import { discoverInto } from './discover.ts';
 
 const props = defineProps<{ draft: Draft, connector: ConnectorDraft, locked: boolean }>();
 const emit = defineEmits<{ remove: [], addModel: [connectorId: string] }>();
 const uid = useId();
 const fid = (key: string) => `${uid}-${key}`;
 const msg = ref('');
+const discoverMsg = ref('');
+const discovering = ref(false);
 const idEl = ref<HTMLInputElement>();
 let lastId = props.connector.id;
 
@@ -26,6 +29,22 @@ async function test() {
     const out = await api.post('/api/connectors/test', { id: props.connector.id.trim(), baseUrl: props.connector.baseUrl.trim(), apiKey: props.connector.apiKey });
     msg.value = out.ok ? `reachable${out.models != null ? ` · ${out.models} models` : ''}` : out.error || `status ${out.status}`;
   } catch (err) { msg.value = err.message; }
+}
+
+async function discover() {
+  const id = props.connector.id.trim();
+  if (!id) { discoverMsg.value = 'give the connection an id first'; idEl.value?.focus(); return; }
+  discovering.value = true;
+  discoverMsg.value = 'listing models…';
+  try {
+    discoverMsg.value = await discoverInto(props.draft, {
+      connector: id, id, baseUrl: props.connector.baseUrl, apiKey: props.connector.apiKey
+    });
+  } catch (err) {
+    discoverMsg.value = err.message;
+  } finally {
+    discovering.value = false;
+  }
 }
 
 // The second step of setting one up: the models people pick from it.
@@ -79,6 +98,14 @@ function addModel() {
             <span class="head-status" role="status">{{ msg }}</span>
           </span>
           <small>Asks the API for its models with what is typed here.</small>
+        </div>
+        <div>
+          <label :for="fid('discover')">Models</label>
+          <span class="set-inline-btn set-test">
+            <button :id="fid('discover')" type="button" :disabled="locked || discovering" @click="discover">Discover models</button>
+            <span class="head-status" role="status">{{ discoverMsg }}</span>
+          </span>
+          <small>Adds every model the endpoint lists, with its context window and a max-output cap. Existing entries keep their settings.</small>
         </div>
       </div>
     </section>

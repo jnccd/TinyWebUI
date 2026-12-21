@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { digest, planEpoch, applyEpoch, estimateTokens } from '../server/chat/compact.ts';
+import { digest, planEpoch, applyEpoch, estimateTokens, contextHistoryLimit } from '../server/chat/compact.ts';
 import { textMap } from '../server/tools/context_tool.ts';
 import { Store, toWire, toView } from '../server/store/index.ts';
 import { callExpand } from '../server/tools/context_tool.ts';
@@ -92,6 +92,15 @@ test('epoch is null when the conversation is shorter than the kept turns', () =>
 test('estimateTokens counts content and tool calls', () => {
   assert.equal(estimateTokens([{ role: 'user', content: 'abcd' }]), 1);
   assert.equal(estimateTokens([{ role: 'assistant', content: null }]), 0);
+});
+
+test('a model window leaves room for the fixed prompt, tools and the answer', () => {
+  // 131,072 - 8,192 output - 4,000 fixed - 6,554 safety (5%).
+  assert.equal(contextHistoryLimit(131072, 8192, 4000), 112326);
+  assert.equal(contextHistoryLimit(undefined, 8192, 4000), 0, 'no known window: the global limit decides');
+  assert.equal(contextHistoryLimit(4096, 2048, 3000), 0, 'nothing left for history');
+  assert.equal(contextHistoryLimit(150016, null, 0), 134323, 'no output cap still reserves a safe default');
+  assert.equal(contextHistoryLimit(8000, 1000, 100), 6500);
 });
 
 /* ---------- store + apply, end to end ---------- */

@@ -20,9 +20,11 @@ import Popover from '../../ui/Popover.vue';
 import AttachMenu from './AttachMenu.vue';
 import ToolsMenu from './ToolsMenu.vue';
 import ModelMenu from './ModelMenu.vue';
+import ContextDetails from './ContextDetails.vue';
 import LibraryDialog from './LibraryDialog.vue';
 import CameraDialog from './CameraDialog.vue';
 import { levelName } from './levels.ts';
+import { contextUsage } from '../context_usage.ts';
 
 const props = withDefaults(defineProps<{ lane?: Lane, centred?: boolean, tools?: boolean }>(), { lane: 'compose', centred: false, tools: true });
 const session = useSession();
@@ -38,11 +40,12 @@ const cameraInput = ref<HTMLInputElement>();
 const attachBtn = ref<HTMLButtonElement>();
 const toolsBtn = ref<HTMLButtonElement>();
 const modelBtn = ref<HTMLButtonElement>();
+const contextBtn = ref<HTMLButtonElement>();
 const popover = ref<InstanceType<typeof Popover>>();
-type Menu = 'attach' | 'tools' | 'model';
+type Menu = 'attach' | 'tools' | 'model' | 'context';
 const menu = ref<Menu | null>(null);
 /** The button that opened each menu: where a click outside is judged from, and where focus goes back. */
-const opener = (m: Menu | null) => (m === 'attach' ? attachBtn.value : m === 'tools' ? toolsBtn.value : m === 'model' ? modelBtn.value : undefined);
+const opener = (m: Menu | null) => (m === 'attach' ? attachBtn.value : m === 'tools' ? toolsBtn.value : m === 'model' ? modelBtn.value : m === 'context' ? contextBtn.value : undefined);
 const library = ref(false);
 const camera = ref(false);
 // The composer's own elements keep their ids (themes rely on #status); a copy in a message has none.
@@ -67,6 +70,10 @@ const somethingToPick = computed(() => {
   return models || (session.me.thinking?.choices.length ?? 0) > 1;
 });
 const picker = computed(() => session.can(FEATURE.MODEL_PICKER) && somethingToPick.value);
+// The gauge appears once the model's window is known; a copy of the composer
+// in an edited question has no chat to measure.
+const showContext = computed(() => props.lane === 'compose' && !chat.messenger && Boolean(session.me.modelContextWindow));
+const contextPct = computed(() => Math.min(100, contextUsage(chat.model, session.me.modelContextWindow ?? null).percent ?? 0));
 // The provider's own default asks for nothing, so the chip claims nothing.
 const thinkTag = computed(() => {
   const level = session.thinkingPick;
@@ -159,12 +166,17 @@ defineExpose({ stageAll, onPaste });
       </span>
       <Icon class="chev" name="chevronDown" />
     </button>
+    <button v-if="showContext" :id="main ? 'contextBtn' : undefined" ref="contextBtn" type="button" class="composer-context" title="Context usage"
+            aria-label="Context usage" aria-haspopup="menu" :aria-expanded="menu === 'context'" @click="toggleMenu('context')">
+      <span class="context-dial" :style="{ '--ctx': `${contextPct}%` }" aria-hidden="true"><span>{{ contextPct }}%</span></span>
+    </button>
     <slot />
   </div>
-  <Popover v-if="menu" ref="popover" :side="menu === 'model' ? 'right' : 'left'" :centred="centred">
+  <Popover v-if="menu" ref="popover" :side="menu === 'model' || menu === 'context' ? 'right' : 'left'" :centred="centred">
     <AttachMenu v-if="menu === 'attach'" @pick-docs="closeMenu(); docInput?.click()" @pick-images="closeMenu(); imageInput?.click()"
                 @take-photo="closeMenu(); takePhoto()" @library="closeMenu(); library = true" />
     <ToolsMenu v-else-if="menu === 'tools'" @manage="closeMenu(); panels.openPanel(PANEL.MCP)" @close="closeMenu()" />
+    <ContextDetails v-else-if="menu === 'context'" />
     <ModelMenu v-else @close="closeMenu()" />
   </Popover>
   <LibraryDialog v-if="library" :lane="lane" @close="library = false" />

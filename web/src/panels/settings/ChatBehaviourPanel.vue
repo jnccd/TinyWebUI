@@ -56,7 +56,7 @@ const { isOpen } = usePanel(PANEL.CHAT, {
         <div class="set-grid">
           <div><label for="compactThreshold">Compact history above (tokens)</label><input id="compactThreshold" v-model="draft.form.compactThreshold" type="number" min="0" step="1000" :disabled="locked('compactThreshold')"><small>Old tool results are stubbed past this. 0 turns it off.</small></div>
           <div><label for="keepTurns">Always keep last (turns)</label><input id="keepTurns" v-model="draft.form.keepTurns" type="number" min="1" max="20" :disabled="locked('keepTurns')"><small>Recent turns whose tool results stay in full.</small></div>
-          <div><label for="maxHistoryTokens">Hard history limit (tokens)</label><input id="maxHistoryTokens" v-model="draft.form.maxHistoryTokens" type="number" min="0" step="10000" :disabled="locked('maxHistoryTokens')"><small>Past this, the oldest turns stop being sent; they stay visible. 0 turns it off.</small></div>
+          <div><label for="maxHistoryTokens">Hard history limit (tokens)</label><input id="maxHistoryTokens" v-model="draft.form.maxHistoryTokens" type="number" min="0" step="10000" :disabled="locked('maxHistoryTokens')"><small>Ceiling on history. A model's discovered context window also limits it, leaving room for the prompt, tools and max output. 0 turns the ceiling off.</small></div>
           <template v-if="store.admin">
             <div><label for="llmCompaction">Dropped turns</label>
               <select id="llmCompaction" v-model="draft.form.llmCompaction" :disabled="locked('llmCompaction')"><option value="true">Summarise with the chat's model</option><option value="false">Drop without a summary</option></select></div>

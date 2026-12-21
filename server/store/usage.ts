@@ -6,7 +6,7 @@ import type { Usage } from '../harness/types.ts';
 
 /** What an aux_usage row was spent on. */
 export const AUX_KIND = { CHECKPOINT: 'checkpoint', TITLE: 'title' } as const;
-import { inputTokens, outputTokens, cacheReads, tally } from '../../shared/usage.ts';
+import { inputTokens, outputTokens, cacheReads, tally, type UsageTimings } from '../../shared/usage.ts';
 
 // Token and cost statistics over stored messages.
 // One area of the Store; see index.js.
@@ -19,6 +19,7 @@ export interface StoredUsage extends Usage {
   attribution?: Attribution;
   prefix?: PrefixFingerprint;
   provider?: string;
+  timings?: UsageTimings;
 }
 
 interface AttributionSide { total: number; reported: number; buckets: Bucket[] }

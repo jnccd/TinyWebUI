@@ -134,7 +134,7 @@ export const API_ROUTES = routeTable({} as App).map((r) => [r.method, r.path, r.
 
 // Fields a non-admin never sees: credentials (every SECRET_KEYS key, whatever
 // its name), and where the deployment's trust boundary sits.
-const ADMIN_ONLY_FIELDS = /^(apiKey|keyHint|connectors|authPassword|sessionSecret|google|oidc|baseUrl|trusted|adminEmails|models$)/;
+const ADMIN_ONLY_FIELDS = /^(apiKey|keyHint|connectors|authPassword|sessionSecret|google|oidc|baseUrl|trusted|adminEmails|mcpFiles|models$)/;
 
 const LOOPBACK_BINDS = ['127.0.0.1', '::1', 'localhost'];
 /** The meta-table name of the one-time pass that strips stored images' metadata. */
@@ -319,8 +319,10 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
     swapHub(servers) {
       // Recorded now, not once connected: the file watcher fires 300 ms after
       // our own save, and a slow connect would make that echo look like an
-      // outside edit and start a second swap.
+      // outside edit and start a second swap. Both the raw mcp.json and the
+      // merged map matter: an extra file or mcpFiles can change without mcp.json.
       mcpText = source.readMcpFile();
+      mcpMergedText = JSON.stringify(servers);
       // One swap at a time: two in flight would both close the same old hub
       // and leave the first new one, and its child processes, running.
       const run = swapping.then(async () => {
@@ -399,10 +401,13 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
         executionMode: 'sequential'
       });
 
-  app.hub = await connectHub(source.loadMcpServers());
+  const initialServers = source.loadMcpServers();
+  app.hub = await connectHub(initialServers);
   // What mcp.json said when the hub was last (re)built, so a reload can tell
-  // a real edit from the echo of the UI's own save.
+  // a real edit from the echo of the UI's own save. The merged map also covers
+  // servers from mcpFiles, which can change without mcp.json itself changing.
   let mcpText = source.readMcpFile();
+  let mcpMergedText = JSON.stringify(initialServers);
   // Set when manage_mcp has saved mcp.json and the hub still has to follow.
   let mcpDirty = false;
   // The hub swap in progress, if any, and whether shutdown has begun.
@@ -495,8 +500,7 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
     try {
       next = source.load();
       text = source.readMcpFile();
-      const parsed = JSON.parse(text);
-      servers = parsed.mcpServers || parsed;
+      servers = source.strictMcpServers();
       for (const [name, spec] of Object.entries(servers)) {
         if (!spec || (!spec.command && !spec.url)) throw new Error(`mcp server "${name}" needs either "command" or "url"`);
       }
@@ -515,9 +519,9 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
       audit('config.reload_rejected', { reason, problems });
       return false;
     }
-    const before = fingerprint(app.cfg, serversOf(mcpText));
+    const before = fingerprint(app.cfg, serversOf(mcpMergedText));
     const after = fingerprint(next, servers);
-    const mcpChanged = text !== mcpText;
+    const mcpChanged = text !== mcpText || JSON.stringify(servers) !== mcpMergedText;
     if (before === after && !mcpChanged) return true; // our own write, or a no-op save
     app.cfg = next;
     if (externalIdentity(next.authMode)) applyAccessPolicy(store, next);
@@ -538,7 +542,10 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
     reloadTimer.unref?.();
   };
   if (sourceOpts.watch !== false) {
-    const targets = [source.path(), source.mcpPath()].filter((t): t is string => Boolean(t));
+    // Extra MCP files are watched too: a server added there is read on reload
+    // like one in mcp.json. The list is fixed at startup; adding a new file
+    // from the page reconnects at once but starts being watched on restart.
+    const targets = [source.path(), source.mcpPath(), ...source.mcpExtraPaths()].filter((t): t is string => Boolean(t));
     for (const folder of new Set(targets.map((t) => dirname(t)))) {
       if (!existsSync(folder)) continue;
       const names = new Set(targets.filter((t) => dirname(t) === folder).map((t) => t.slice(folder.length + 1)));

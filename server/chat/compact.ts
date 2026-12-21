@@ -1,4 +1,5 @@
 import { textMap, EXPAND_CONTEXT } from '../tools/context_tool.ts';
+import { suggestedMaxOutputTokens } from '../config/discovery.ts';
 import { parseColumn, type Store } from '../store/index.ts';
 import type { ChatRow } from '../store/chats.ts';
 import type { MessageRow } from '../store/messages.ts';
@@ -194,6 +195,23 @@ export function applyEpoch(store: Store, chat: ChatRow, plan: EpochPlan, { minSa
   const epoch = chat.epoch + 1;
   store.chats.touch(chat.id, { epoch, boundary_seq: plan.boundarySeq });
   return { epoch, boundarySeq: plan.boundarySeq, saved };
+}
+
+/**
+ * How much history a model's own context window leaves after the fixed prompt,
+ * the tool definitions, the reply's output room and a small safety margin.
+ * `0` means no model window is known (or none is left), so the global
+ * `maxHistoryTokens` decides alone. The fixed part is an estimate, as the rest
+ * of compaction is; the margin is there because estimates are not tokenizers.
+ */
+export function contextHistoryLimit(contextWindow: number | null | undefined, maxTokens: number | null | undefined, fixedTokens: number): number {
+  const window = Number(contextWindow) || 0;
+  if (!(window > 0)) return 0;
+  const output = typeof maxTokens === 'number' && Number.isFinite(maxTokens) && maxTokens > 0
+    ? Math.floor(maxTokens)
+    : suggestedMaxOutputTokens(window) || 0;
+  const safety = Math.ceil(window * 0.05);
+  return Math.max(0, Math.floor(window - output - Math.max(0, fixedTokens) - safety));
 }
 
 /**

@@ -89,6 +89,11 @@
             "type": "integer",
             "minimum": 0
           },
+          "contextWindow": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The model's context window in tokens, from its endpoint or entered by hand. History is trimmed to fit it along with the prompt, tools and max output."
+          },
           "cacheMode": {
             "enum": [
               "auto",
@@ -291,6 +296,11 @@
                 "maxToolRounds": {
                   "type": "integer",
                   "minimum": 0
+                },
+                "contextWindow": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "The model's context window in tokens, from its endpoint or entered by hand. History is trimmed to fit it along with the prompt, tools and max output."
                 },
                 "cacheMode": {
                   "enum": [
@@ -524,6 +534,14 @@
     "disabledTools": {
       "type": "array",
       "x-change": "editable (UI writes it back here)"
+    },
+    "mcpFiles": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "x-change": "editable (UI writes it back here)",
+      "description": "Other Claude-Desktop-shaped mcp.json files merged with mcp.json. Relative paths are from the config folder; mcp.json wins on a name clash."
     },
     "assistantEnabled": {
       "type": "boolean",

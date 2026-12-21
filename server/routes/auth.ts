@@ -91,6 +91,7 @@ export function authRoutes({ config, modelFor, multiUser, source, store, version
         modelChoices,
         model,
         modelLabel: signedIn ? labelFor(cfg, model!) : null,
+        modelContextWindow: signedIn ? findEntry(cfg, model)?.contextWindow ?? null : null,
         // What the admin left on for this model; both default to on.
         modelImages: signedIn ? takesImages(findEntry(cfg, model)) : false,
         modelTools: signedIn ? usesTools(findEntry(cfg, model)) : false,
