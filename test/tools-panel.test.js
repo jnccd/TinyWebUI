@@ -39,7 +39,9 @@ writeFileSync(process.env.TINYWEBUI_MCP, JSON.stringify({
 }));
 
 const { start } = await import('../server/server.ts');
-const srv = await start({ port: 0, host: '127.0.0.1', config: { authMode: 'local' } });
+// No title request beside the chat: that side call would race the provider
+// bodies this test reads to see which tools were offered.
+const srv = await start({ port: 0, host: '127.0.0.1', config: { authMode: 'local', autoTitle: false } });
 const base = `http://127.0.0.1:${srv.address().port}`;
 
 const get = async (path) => (await fetch(`${base}${path}`)).json();
