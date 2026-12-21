@@ -364,7 +364,7 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
         content += attachmentNote(doc);
       }
 
-      // The chat's first message names it (autoTitle). Not `content`: the attachment notes say nothing of what it is about.
+      // The first exchange names it (autoTitle). Not `content`: the attachment notes say nothing of what it is about.
       const titleFrom = store.messages.nextSeq(chat.id) === 0 ? String(message) : null;
       store.messages.add(chat.id, { role: 'user', content, ...(imgs.length ? { images: imgs } : {}) });
 

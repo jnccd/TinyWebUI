@@ -7,7 +7,7 @@ import { logger } from '../log.ts';
 import { EVENT, ERROR_KIND } from '../../shared/events.ts';
 import { ConnectionError } from '../harness/provider.ts';
 import { AUX_KIND, CORPUS, type Store } from '../store/index.ts';
-import { writeTitle } from '../harness/title.ts';
+import { titleSource, writeTitle } from '../harness/title.ts';
 import type { ChatRow, QuestionStatus } from '../store/chats.ts';
 import type { UserRole } from '../store/users.ts';
 import type { Config } from '../config/config.ts';
@@ -64,7 +64,7 @@ export interface RunOptions {
   role?: UserRole | null;
   /** The thinking level the person asked for; the model's own settings decide whether it applies. */
   thinking?: string | null;
-  /** A new chat's first message: a title is asked for from it beside the turn (autoTitle). */
+  /** A new chat's first message: a title is asked after the first answer (autoTitle). */
   titleFrom?: string | null;
 }
 
@@ -220,21 +220,27 @@ export function createRuns(app: RunsApp) {
     };
 
     /**
-     * A title from the first message, asked beside the turn so the answer never
-     * waits on it. It replaces the stand-in title only if that is still the
-     * title (a rename meanwhile wins), and reaches the page as a chat event.
-     * Its notices are dropped: a title is not worth a line in the transcript.
+     * A title from the opening exchange, asked after the first answer so the
+     * answer (and what its tools found) can inform it. It replaces the
+     * stand-in title only if that is still the title (a rename meanwhile
+     * wins), and reaches the page as a chat event. Its notices are dropped: a
+     * title is not worth a line in the transcript.
      */
-    function nameChat(cfg: Config, message: string): Promise<void> {
-      const from = store.chats.byId(chat.id)?.title ?? chat.title;
+    function nameChat(cfg: Config, request: string, from: string): Promise<void> {
+      const answer = [...store.messages.list(chat.id)]
+        .reverse().find((m) => m.role === 'assistant' && m.content?.trim())?.content ?? '';
       return writeTitle({
-        cfg, message, emit: () => {}, signal: AbortSignal.timeout(60_000),
+        cfg, source: titleSource(request, answer), emit: () => {}, signal: AbortSignal.timeout(60_000),
         onUsage: (usage) => { if (usage) store.usage.addAuxiliary(chat.id, { kind: AUX_KIND.TITLE, model: cfg.model, usage }); }
       }).then((title) => {
         if (title && store.chats.retitle(chat.id, from, title)) emit({ type: EVENT.CHAT, id: chat.id, title });
       }).catch((err) => titleLog.warn(`naming chat ${chat.id} failed: ${err.message}`));
     }
     let titling: Promise<void> | null = null;
+    let titleCfg: Config | null = null;
+    // The stand-in title when the run began: a rename made while the answer or
+    // the title request was in flight must win over the generated title.
+    const titleAtStart = store.chats.byId(chat.id)?.title ?? chat.title;
 
     // Not awaited: the run outlives the request that started it.
     void (async () => {
@@ -249,7 +255,7 @@ export function createRuns(app: RunsApp) {
         const base = { ...effectiveConfig(app.cfg, model, roleSettingsFor(app.cfg, role, modelId)), thinkingLevel: think?.level ?? null, thinkingSend: think?.send, thinkingValue: think?.value ?? null,
           // Whether tools' pictures may reach this model; a model that turns out to refuse them anyway is handled in post().
           images: takesImages(entry) };
-        if (titleFrom?.trim() && base.autoTitle !== false) titling = nameChat(base, titleFrom);
+        titleCfg = base;
         // Read now, not from the row the run started with: a chat moved into a
         // folder, or a folder's prompt edited, counts from the next turn on.
         // The folder's comes last, as the most specific of the three.
@@ -283,8 +289,12 @@ export function createRuns(app: RunsApp) {
           : err instanceof ConnectionError ? { type: EVENT.ERROR, error: err.message, detail: err.detail, kind: ERROR_KIND.CONNECTION }
             : { type: EVENT.ERROR, error: err.message });
       } finally {
-        // A title still on its way gets a moment, so it lands in this stream;
-        // never after a stop, which should end at once. Later, the sidebar's poll picks it up.
+        // Now that the answer is in the store, the title can use it. A title
+        // still on its way gets a moment to land in this stream; never after a
+        // stop, which should end at once. Later, the sidebar's poll picks it up.
+        if (!titling && titleCfg && titleFrom?.trim() && titleCfg.autoTitle !== false) {
+          titling = nameChat(titleCfg, titleFrom, titleAtStart);
+        }
         if (titling && !run.ac.signal.aborted) {
           let wait: NodeJS.Timeout | undefined;
           await Promise.race([titling, new Promise<void>((r) => { wait = setTimeout(r, TITLE_WAIT_MS); })]);

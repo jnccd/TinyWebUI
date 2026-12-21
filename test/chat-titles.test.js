@@ -1,5 +1,5 @@
-// A new chat is named by its model from the first message, beside the first
-// turn; a rename made meanwhile wins, and the setting turns it off.
+// A new chat is named by its model from the first request and answer, after
+// the answer; a rename made meanwhile wins, and the setting turns it off.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -7,12 +7,13 @@ import { createServer } from 'node:http';
 import { Store } from '../server/store/index.ts';
 import { DEFAULTS } from '../server/config/config.ts';
 import { createRuns } from '../server/chat/runs.ts';
-import { TITLE_PROMPT, cleanTitle, writeTitle } from '../server/harness/title.ts';
+import { TITLE_PROMPT, cleanTitle, titleSource, writeTitle } from '../server/harness/title.ts';
 
-/** A provider that answers a title request with `title` and anything else with "ok". */
-async function provider({ title = 'Paris trip planning', delay = 0 } = {}) {
+/** A provider that answers a title request with `title` and anything else with `answer`. */
+async function provider({ title = 'Paris trip planning', answer = 'ok', delay = 0 } = {}) {
   const turns = [];
   const titles = [];
+  const order = [];
   const srv = createServer((req, res) => {
     let body = '';
     req.on('data', (d) => { body += d; });
@@ -20,9 +21,10 @@ async function provider({ title = 'Paris trip planning', delay = 0 } = {}) {
       const b = JSON.parse(body);
       const isTitle = b.messages[0].content === TITLE_PROMPT;
       (isTitle ? titles : turns).push(b);
+      order.push(isTitle ? 'title' : 'turn');
       setTimeout(() => {
         res.writeHead(200, { 'content-type': 'text/event-stream' });
-        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: isTitle ? title : 'ok' }, finish_reason: 'stop' }] })}\n\n`);
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: isTitle ? title : answer }, finish_reason: 'stop' }] })}\n\n`);
         res.write(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 30, completion_tokens: 5 } })}\n\n`);
         res.write('data: [DONE]\n\n');
         res.end();
@@ -30,7 +32,7 @@ async function provider({ title = 'Paris trip planning', delay = 0 } = {}) {
     });
   });
   const port = await new Promise((r) => srv.listen(0, '127.0.0.1', () => r(srv.address().port)));
-  return { turns, titles, baseUrl: `http://127.0.0.1:${port}/v1`, close: () => srv.close() };
+  return { turns, titles, order, baseUrl: `http://127.0.0.1:${port}/v1`, close: () => srv.close() };
 }
 
 /** Runs one turn of `chat` to its end and returns what it streamed. */
@@ -56,33 +58,41 @@ test('a reply is cut down to its title', () => {
   assert.ok(cleanTitle('word '.repeat(40)).length <= 80);
 });
 
-test('the title request carries only the first message, no tools and no thinking', async () => {
+test('the title request carries only the opening exchange, no tools and no thinking', async () => {
   const p = await provider();
   try {
     const usage = [];
+    const source = titleSource('Help me plan three days in Paris in May', 'Start with the Louvre, then the Marais.');
     const title = await writeTitle({
       cfg: { baseUrl: p.baseUrl, apiKey: 'k', model: 'm', extraBody: { tools: [{}], tool_choice: 'required' }, thinkingLevel: 'high' },
-      message: 'Help me plan three days in Paris in May', emit: () => {}, onUsage: (u) => usage.push(u)
+      source, emit: () => {}, onUsage: (u) => usage.push(u)
     });
     assert.equal(title, 'Paris trip planning');
     const [req] = p.titles;
     assert.equal(req.messages.length, 2);
-    assert.equal(req.messages[1].content, 'Help me plan three days in Paris in May');
+    assert.equal(req.messages[1].content, source);
+    assert.match(req.messages[1].content, /User request:\nHelp me plan/);
+    assert.match(req.messages[1].content, /Assistant response:\nStart with the Louvre/);
     assert.equal(req.tools, undefined);
     assert.equal(req.tool_choice, undefined);
     assert.equal(usage.length, 1, 'billed usage is reported');
   } finally { p.close(); }
 });
 
-test('a new chat is renamed from its first message and the page is told in the same stream', async () => {
-  const p = await provider();
+test('a new chat is named after the first answer, and the title request sees that answer', async () => {
+  const p = await provider({ title: 'Aurora footage', answer: 'The video shows bright aurora over a snowy landscape.' });
   const store = new Store(':memory:');
   try {
-    const chat = store.chats.create({ title: 'Help me plan three days in Paris in May' });
-    store.messages.add(chat.id, { role: 'user', content: 'Help me plan three days in Paris in May' });
-    const events = await runTurn(store, chat, p, { titleFrom: 'Help me plan three days in Paris in May' });
-    assert.equal(store.chats.byId(chat.id).title, 'Paris trip planning');
-    assert.ok(events.some((e) => e.type === 'chat' && e.title === 'Paris trip planning'));
+    const request = 'https://youtu.be/example';
+    const chat = store.chats.create({ title: request });
+    store.messages.add(chat.id, { role: 'user', content: request });
+    const events = await runTurn(store, chat, p, { titleFrom: request });
+    assert.deepEqual(p.order, ['turn', 'title'], 'the title is asked only after the answer');
+    const source = p.titles[0].messages[1].content;
+    assert.match(source, /User request:\nhttps:\/\/youtu\.be\/example/);
+    assert.match(source, /Assistant response:\nThe video shows bright aurora over a snowy landscape\./);
+    assert.equal(store.chats.byId(chat.id).title, 'Aurora footage');
+    assert.ok(events.some((e) => e.type === 'chat' && e.title === 'Aurora footage'));
     assert.equal(p.turns.length, 1, 'the turn itself ran as usual');
   } finally { p.close(); store.close?.(); }
 });
