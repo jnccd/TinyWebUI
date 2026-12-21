@@ -31,7 +31,17 @@ Part of [TinySuite](https://tinysuite.dev). Comes with [TinySearch](https://gith
 
 ---
 
-> **About this fork.** [jnccd/TinyWebUI](https://github.com/jnccd/TinyWebUI) is a personal build of TinyWebUI focused on local llama.cpp/Strata models and personal MCP tool servers. It keeps the upstream local-first design — one SQLite file, no hosted backend — and adds endpoint model discovery with served context windows and automatic history/output budgets, extra MCP config files, context and generation-speed statistics, and sandboxed previews of model-written HTML with an opt-in for scripts and external resources. The upstream documentation below still applies unless noted.
+## About this fork
+
+This is [jnccd/TinyWebUI](https://github.com/jnccd/TinyWebUI), a personal fork of [TinyWebUI](https://github.com/TinySuiteHQ/TinyWebUI), not an official TinySuite release. It is focused on local llama.cpp/Strata models and personal MCP tool servers. It keeps the upstream local-first design — one SQLite file, no hosted backend — and adds:
+
+- **Model discovery and context budgets.** Discover models reads the endpoint's `/v1/models` (and llama.cpp's `/props` when needed), adds each hosted model with its served context window and a max-output cap, and trims history per model so the prompt, tool definitions, and output reservation all fit.
+- **Extra MCP config files.** Additional Claude-Desktop-shaped `mcp.json` files can be merged after the current server list, keeping the existing tools. A duplicate server name keeps the entry in `mcp.json`.
+- **Context and generation statistics.** A context gauge in the composer opens a panel with used/free tokens, a breakdown of what fills the window, the last round's prompt-processing and generation token counts, time and speed, and averages across the chat. Timings are stored with the chat, so they survive reloads.
+- **Sandboxed HTML previews.** HTML files made with `create_file` open in the file viewer as a preview, with a source toggle and Download. Scripts and external resources are blocked by default; a per-file checkbox opts in while keeping the page in an opaque sandbox.
+- **A visible Steer button.** While a turn runs, typing turns the send arrow into a labelled **Steer** button for interjecting at the next safe point. With nothing typed it remains **Stop**; Alt+Enter still holds a message for later.
+
+Everything else follows upstream. The upstream documentation below still applies unless noted.
 
 TinyWebUI is the chat interface of [TinySuite](https://tinysuite.dev), a set of small, local-first tools for AI agents. Bring an endpoint (OpenRouter, OpenAI, Groq, Ollama, vLLM, LM Studio, or anything else that speaks the OpenAI API), pick a model and a system prompt, and start working. Chats, documents and tool output stay in one SQLite file on your machine. There is no hosted backend and no account to create, and `npx tinywebui` needs no build step: the page ships prebuilt.
 
