@@ -23,6 +23,8 @@ export type ViewItem =
 export const isPictureMime = (mime: string) => /^image\/(png|jpeg|webp|gif|svg\+xml)$/.test(mime);
 /** Where an output's bytes are: to view, or (`download`) to save as the real file. */
 export const outputUrl = (id: string, download = false) => `/api/outputs/${encodeURIComponent(id)}/raw${download ? '?download=1' : ''}`;
+/** An HTML output rendered in the viewer's script-free sandbox. */
+export const outputPreviewUrl = (id: string) => `/api/outputs/${encodeURIComponent(id)}/raw?preview=1`;
 
 export const useViewer = defineStore('viewer', () => {
   const items = ref<ViewItem[]>([]);

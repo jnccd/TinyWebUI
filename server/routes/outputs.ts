@@ -9,11 +9,23 @@ import type { OutputsReply } from '../../shared/api.ts';
 // nothing, so opening its URL directly cannot run a script on this origin.
 const SVG_POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox";
 
+// An HTML output previewed in the file viewer. It is fully self-contained:
+// inline CSS and data: images render, while scripts, forms, frames and every
+// network request are blocked. `sandbox` (the directive, like the iframe
+// attribute) gives it an opaque origin even if its URL is opened directly.
+const PREVIEW_POLICY = [
+  "default-src 'none'", "script-src 'none'", "style-src 'unsafe-inline'", "img-src data:",
+  "font-src data:", "connect-src 'none'", "media-src 'none'", "object-src 'none'", "frame-src 'none'",
+  "base-uri 'none'", "form-action 'none'", "frame-ancestors 'self'", 'sandbox'
+].join('; ');
+
 /**
  * Files the model made (store.outputs). Viewing serves an image as itself and
  * every text format as plain text, HTML included: a page the model wrote is
  * shown as its source, never run on this origin. `?download=1` hands over the
  * real type as an attachment, which the browser saves rather than opens.
+ * `?preview=1` serves HTML only, under a locked-down policy that renders its
+ * inline CSS in an opaque, script-free document for the file viewer.
  */
 export function outputRoutes({ store }: Pick<RouteDeps, 'store'>): Route[] {
   return [
@@ -25,10 +37,17 @@ export function outputRoutes({ store }: Pick<RouteDeps, 'store'>): Route[] {
       const meta = store.outputs.get(id, auth.userId);
       const data = meta && store.outputs.data(id, auth.userId);
       if (!meta || !data) return json(res, 404, { error: 'no such file' });
-      const download = new URL(req.url || '/', 'http://x').searchParams.get('download') === '1';
+      const params = new URL(req.url || '/', 'http://x').searchParams;
+      const download = params.get('download') === '1';
+      const preview = !download && params.get('preview') === '1';
+      if (preview && !meta.mime.toLowerCase().startsWith('text/html')) return json(res, 404, { error: 'no preview for this file' });
       const name = `filename*=UTF-8''${encodeURIComponent(meta.filename)}`;
       let type: string;
-      if (download) type = RASTER_TYPES.has(meta.mime) || meta.mime === 'image/svg+xml' ? meta.mime : `${meta.mime}; charset=utf-8`;
+      if (preview) {
+        type = 'text/html; charset=utf-8';
+        res.setHeader('content-security-policy', PREVIEW_POLICY);
+        res.setHeader('x-frame-options', 'SAMEORIGIN');
+      } else if (download) type = RASTER_TYPES.has(meta.mime) || meta.mime === 'image/svg+xml' ? meta.mime : `${meta.mime}; charset=utf-8`;
       else if (RASTER_TYPES.has(meta.mime)) type = meta.mime;
       else if (meta.mime === 'image/svg+xml') { type = meta.mime; res.setHeader('content-security-policy', SVG_POLICY); }
       else type = 'text/plain; charset=utf-8';

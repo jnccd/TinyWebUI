@@ -1,7 +1,8 @@
 // Outputs: files the model makes in a chat (create_file, generate_image).
 // The tool stores the bytes and answers with an output note; the page reads
 // that note out of the tool result and draws a card. The route never runs a
-// file the model wrote on this origin: HTML is shown as text, SVG is sandboxed.
+// file the model wrote on this origin: HTML is shown as text unless the viewer
+// asks for its locked-down preview, and SVG is sandboxed.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -279,6 +280,20 @@ test('outputs are served so that nothing the model wrote runs on this origin', a
     const save = await fetch(`${base}/api/outputs/${html.id}/raw?download=1`);
     assert.equal(save.headers.get('content-type'), 'text/html; charset=utf-8');
     assert.match(save.headers.get('content-disposition')!, /^attachment; filename\*=UTF-8''page\.html$/);
+
+    const preview = await fetch(`${base}/api/outputs/${html.id}/raw?preview=1`);
+    assert.equal(preview.headers.get('content-type'), 'text/html; charset=utf-8');
+    assert.equal(preview.headers.get('content-disposition'), "inline; filename*=UTF-8''page.html");
+    assert.equal(preview.headers.get('x-frame-options'), 'SAMEORIGIN');
+    const policy = preview.headers.get('content-security-policy')!;
+    assert.match(policy, /^default-src 'none'/);
+    assert.match(policy, /script-src 'none'/);
+    assert.match(policy, /style-src 'unsafe-inline'/);
+    assert.match(policy, /connect-src 'none'/);
+    assert.match(policy, /frame-ancestors 'self'/);
+    assert.match(policy, /; sandbox$/);
+    assert.equal(await preview.text(), '<script>alert(1)</script>', 'the bytes are the page, but the policy stops the script');
+    assert.equal((await fetch(`${base}/api/outputs/${png.id}/raw?preview=1`)).status, 404, 'only HTML has a preview');
 
     const s = await fetch(`${base}/api/outputs/${svg.id}/raw`);
     assert.equal(s.headers.get('content-type'), 'image/svg+xml');

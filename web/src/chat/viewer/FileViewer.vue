@@ -2,13 +2,14 @@
 /**
  * Images and files, opened over the app rather than in a new tab. An image
  * shows full size; a PDF in the browser's own viewer, framed; Markdown
- * rendered; anything else as the text extracted from it (what the model
- * reads), with the original a Download away. Arrow keys step through the
- * other files it was opened with.
+ * rendered; an HTML output in a script-free sandbox with its source a click
+ * away; anything else as the text extracted from it (what the model reads),
+ * with the original a Download away. Arrow keys step through the other files
+ * it was opened with.
  */
 import { computed, ref, watch } from 'vue';
 import { api } from '../../core/api.ts';
-import { useViewer, isPictureMime, outputUrl } from '../../stores/viewer.ts';
+import { useViewer, isPictureMime, outputUrl, outputPreviewUrl } from '../../stores/viewer.ts';
 import Icon from '../../ui/Icon.vue';
 import Modal from '../../ui/Modal.vue';
 import Markdown from '../Markdown.vue';
@@ -17,11 +18,18 @@ const viewer = useViewer();
 const item = computed(() => viewer.current!);
 const ext = computed(() => /\.[^.]+$/.exec(item.value.name.toLowerCase())?.[0] ?? '');
 
+// A created HTML page opens as a sandboxed preview; Source shows the same
+// bytes the model wrote, for when the page needs debugging.
+const html = computed(() => item.value.kind === 'output' && item.value.mime.toLowerCase().startsWith('text/html'));
+const showSource = ref(false);
+const preview = computed(() => item.value.kind === 'output' ? outputPreviewUrl(item.value.id) : '');
+
 /** How the current item is drawn. */
-const mode = computed<'image' | 'pdf' | 'markdown' | 'text'>(() => {
+const mode = computed<'image' | 'pdf' | 'html' | 'markdown' | 'text'>(() => {
   const it = item.value;
   if (it.kind === 'image') return 'image';
   if (it.kind === 'output' && isPictureMime(it.mime)) return 'image';
+  if (html.value && !showSource.value) return 'html';
   if (it.kind === 'document' && ext.value === '.pdf') return 'pdf';
   return ext.value === '.md' || ext.value === '.markdown' ? 'markdown' : 'text';
 });
@@ -48,6 +56,7 @@ const loading = ref(false);
 let request = 0;
 watch(item, async (it) => {
   error.value = '';
+  showSource.value = false;
   text.value = it.kind === 'text' ? it.text : '';
   if ((it.kind !== 'document' && it.kind !== 'output') || mode.value === 'pdf' || mode.value === 'image') return;
   const mine = ++request;
@@ -82,12 +91,20 @@ function onKey(e: KeyboardEvent) {
         <Icon :name="item.kind === 'image' ? 'image' : 'doc'" />
         <h2 id="viewerTitle" :title="item.name">{{ item.name }}</h2>
         <span v-if="viewer.items.length > 1" class="viewer-count">{{ viewer.index + 1 }} of {{ viewer.items.length }}</span>
+        <div v-if="html" class="viewer-tabs" role="group" aria-label="HTML view">
+          <button type="button" :aria-pressed="!showSource" title="Preview the page" @click="showSource = false">Preview</button>
+          <button type="button" :aria-pressed="showSource" title="Show the HTML source" @click="showSource = true">Source</button>
+        </div>
         <a v-if="download" class="btn viewer-download" :href="download" :download="item.name">Download</a>
         <button type="button" class="icon-btn" aria-label="Close" title="Close (Esc)" @click="viewer.close()"><Icon name="x" /></button>
       </header>
       <div class="viewer-body" :class="`is-${mode}`">
         <img v-if="mode === 'image'" :src="picture" :alt="item.name">
         <iframe v-else-if="mode === 'pdf'" :src="original" :title="item.name" />
+        <template v-else-if="mode === 'html'">
+          <p class="viewer-note">Sandboxed preview. Scripts and external resources are blocked. Download the original to open the full page.</p>
+          <iframe :src="preview" :title="`${item.name} preview`" sandbox="" referrerpolicy="no-referrer" />
+        </template>
         <p v-else-if="error" class="viewer-msg" role="alert">{{ error }}</p>
         <p v-else-if="loading" class="viewer-msg">Loading…</p>
         <template v-else>

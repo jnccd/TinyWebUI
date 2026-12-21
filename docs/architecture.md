@@ -273,6 +273,9 @@ not part of `npm test`; run it before shipping a change to the page.
   - an image at full size;
   - a PDF in the browser's own viewer, framed (that one response may be framed
     by the app itself, and only by it);
+  - an HTML page the model made in a script-free sandbox that allows its
+    inline CSS and data images but blocks external resources, with its source
+    one click away;
   - any other file as the text the model reads, with the original one
     Download away.
 

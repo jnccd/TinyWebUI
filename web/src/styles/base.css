@@ -1438,6 +1438,7 @@ footer { padding: .25rem 1rem 1rem; }
 @media (pointer: coarse) {
   .composer .composer-bar > button { height: 2.75rem; }
   .composer .composer-bar > .composer-attach, .composer .composer-bar > .composer-send, .composer .composer-bar > .composer-context { width: 2.75rem; }
+  .viewer-tabs button { min-height: 2.25rem; }
 }
 .composer-model.model-chip {
   max-width: 22rem; padding: .25rem .625rem; border: 1px solid var(--line); border-radius: var(--r-pill);
@@ -2120,6 +2121,15 @@ dialog.viewer::backdrop { background: rgb(0 0 0 / 70%); }
 .viewer-head > .ic { flex: none; color: var(--muted); }
 .viewer-head h2 { flex: 1; min-width: 0; margin: 0; font-size: var(--fs-ui); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .viewer-count { flex: none; color: var(--muted); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
+.viewer-tabs {
+  flex: none; display: flex; gap: 2px; padding: 2px; border: 1px solid var(--line);
+  border-radius: var(--r-sm); background: var(--panel);
+}
+.viewer-tabs button {
+  min-height: 1.75rem; padding: .125rem .5rem; border: 0; border-radius: calc(var(--r-sm) - 2px);
+  background: none; color: var(--muted); font-size: var(--fs-meta);
+}
+.viewer-tabs button[aria-pressed="true"] { background: var(--raise); color: var(--fg); font-weight: 550; box-shadow: 0 1px 2px rgb(0 0 0 / 10%); }
 .viewer-download {
   flex: none; display: inline-flex; align-items: center; min-height: var(--tap); padding: 0 .75rem;
   border: 1px solid var(--line); border-radius: var(--r-sm); color: var(--fg); font-size: var(--fs-small); text-decoration: none;
@@ -2129,6 +2139,8 @@ dialog.viewer::backdrop { background: rgb(0 0 0 / 70%); }
 .viewer-body.is-image { display: grid; place-items: center; padding: 1rem; background: color-mix(in srgb, var(--fg) 6%, var(--bg)); }
 .viewer-body.is-image img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: var(--r-xs); }
 .viewer-body.is-pdf { overflow: hidden; }
+.viewer-body.is-html { display: flex; flex-direction: column; overflow: hidden; }
+.viewer-body.is-html iframe { flex: 1; min-height: 0; height: auto; }
 .viewer-body iframe { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
 .viewer-doc { max-width: var(--measure); margin: 0 auto; padding: 1.5rem; }
 .viewer-text { margin: 0; padding: 1.25rem 1.5rem; font-family: var(--mono); font-size: var(--fs-small); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
