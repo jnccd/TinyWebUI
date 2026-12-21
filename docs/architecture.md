@@ -264,6 +264,8 @@ not part of `npm test`; run it before shipping a change to the page.
   holding all of it hid the tools behind the attachments. The send arrow is
   Stop while a turn runs and nothing is typed; once there is text it becomes
   a labelled Steer button, so interjecting is not hidden behind a tooltip.
+  Servers imported from one extra MCP file share one group in the Tools
+  menu, so a collection does not read as a pile of unrelated servers.
 
 - **One header per panel, and only a header:** the title, sub-page tabs where a
   page has them, a save status and the close ×. The title matches the panel's

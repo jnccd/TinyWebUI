@@ -25,6 +25,10 @@ test('extra files add servers; the main file wins on a duplicate name', () => {
   assert.deepEqual(Object.keys(servers).sort(), ['local', 'shared']);
   assert.equal(servers.local.owner, 'main');
   assert.equal(servers.shared.command, 'node');
+  const groups = source.mcpServerGroups();
+  assert.equal(groups.local, undefined, 'a mcp.json entry is not part of an extra file group');
+  assert.equal(groups.shared.label, 'extra.mcp.json');
+  assert.match(groups.shared.id, /^[0-9a-f]{12}$/);
   // Saving the main file still returns the merged map, so the hub keeps the extras.
   const afterSave = source.saveMcpFile(JSON.stringify({ mcpServers: servers }));
   assert.deepEqual(Object.keys(afterSave).sort(), ['local', 'shared']);
@@ -33,12 +37,19 @@ test('extra files add servers; the main file wins on a duplicate name', () => {
 test('a new install keeps the bundled servers and adds the extra file', () => {
   const dir = fresh();
   const extra = join(dir, 'llama.mcp.json');
-  writeFileSync(extra, JSON.stringify({ mcpServers: { math: { command: 'python', args: ['mcp_math.py'] } } }));
+  writeFileSync(extra, JSON.stringify({ mcpServers: {
+    math: { command: 'python', args: ['mcp_math.py'] },
+    time: { command: 'python', args: ['mcp_time.py'] }
+  } }));
   writeFileSync(join(dir, 'tinywebui.config.json'), JSON.stringify({ authMode: 'local', mcpFiles: [extra] }));
   const source = createConfigSource({ configFile: join(dir, 'tinywebui.config.json') });
   const servers = source.loadMcpServers();
   assert.ok(servers.math, 'the extra server is included');
   assert.ok(servers.tinysearch && servers.tinycontext, 'the old bundled servers stay');
+  const groups = source.mcpServerGroups();
+  assert.equal(groups.math.label, 'llama.mcp.json');
+  assert.equal(groups.time.id, groups.math.id, 'two servers from one file share a group');
+  assert.equal(groups.tinysearch, undefined, 'bundled servers are not in an imported-file group');
 });
 
 test('a missing or broken extra file is skipped, not fatal', () => {
@@ -80,7 +91,10 @@ test('mcpFiles is a list of paths, and only an admin may change it', async () =>
     assert.equal((await call('sub-user', '/api/mcp/files', 'POST', { files: [extra] })).status, 403);
     const saved = await call('sub-root', '/api/mcp/files', 'POST', { files: [extra] });
     assert.equal(saved.status, 200, JSON.stringify(saved.data));
-    assert.ok(saved.data.servers.some((s) => s.name === 'included'), 'the hub now knows the extra server');
+    const included = saved.data.servers.find((s) => s.name === 'included');
+    assert.ok(included, 'the hub now knows the extra server');
+    assert.equal(included.group.label, 'extra.mcp.json', 'the tools reply says which file it came from');
+    assert.match(included.group.id, /^[0-9a-f]{12}$/);
     assert.deepEqual(JSON.parse(readFileSync(configFile, 'utf8')).mcpFiles, [extra]);
   } finally { await srv.shutdown(); }
 });

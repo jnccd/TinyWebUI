@@ -86,6 +86,17 @@ test('disabling a tool keeps it in the inventory but drops it from the wire', as
   await post('/api/tools/toggle', { name: 'toy__echo', disabled: false });
 });
 
+test('a whole group\'s tools toggle together in one reply', async () => {
+  const off = await post('/api/tools/toggle-many', { names: ['toy__echo', 'toy__boom'], disabled: true });
+  assert.equal(off.status, 200);
+  const toy = off.body.servers.find((s) => s.name === 'toy');
+  assert.ok(toy.tools.every((t) => t.disabled), 'both named tools are off');
+
+  const on = await post('/api/tools/toggle-many', { names: ['toy__echo', 'toy__boom'], disabled: false });
+  assert.equal(on.status, 200);
+  assert.ok(on.body.servers.find((s) => s.name === 'toy').tools.every((t) => !t.disabled), 'and back on together');
+});
+
 test('disabling a server actually disconnects it, and it stops appearing among the offered tools', async () => {
   const off = await post('/api/mcp/servers/toy/toggle', { disabled: true });
   assert.equal(off.status, 200);
@@ -113,6 +124,8 @@ test('disabling a server actually disconnects it, and it stops appearing among t
 test('toggling an unknown server is a 404, and an unnamed tool toggle is a 400', async () => {
   assert.equal((await post('/api/mcp/servers/nope/toggle', { disabled: true })).status, 404);
   assert.equal((await post('/api/tools/toggle', { disabled: true })).status, 400);
+  assert.equal((await post('/api/tools/toggle-many', { names: [], disabled: true })).status, 400);
+  assert.equal((await post('/api/tools/toggle-many', { names: ['toy__echo'], disabled: 'yes' })).status, 400);
 });
 
 test('retrying answers with the inventory, leaves a connected server as it was, and 404s an unknown one', async () => {

@@ -1,6 +1,6 @@
 import { readFileSync, existsSync, writeFileSync, chmodSync, renameSync, rmSync } from 'node:fs';
-import { resolve, dirname } from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { basename, resolve, dirname } from 'node:path';
+import { createHash, randomBytes } from 'node:crypto';
 import { FILE_ONLY, mergeAccess, keyClass, validateConfig, type AccessConfig } from '../access/policy.ts';
 import { modelProblems, connectorProblems, labelFor, flattenCatalog, nestCatalog, hasEndpoint, defaultModel, REASONING_REPLAY, type Connector, type ModelEntry } from './models.ts';
 import { logger } from '../log.ts';
@@ -10,6 +10,7 @@ import { applySecrets, extractSecrets, mergeSecrets, refProblems, takeSecrets, t
 import { serversIdentityProblems, type IdentitySpec } from '../access/mcp_identity.ts';
 import { serveProblems, type ServeSpec } from '../mcp_serve.ts';
 import { TINYCONTEXT, TINYSEARCH, SHOWN } from './bundled.ts';
+import type { McpServerGroup } from '../../shared/api.ts';
 
 export type { AuthMode } from '../../shared/settings.ts';
 import type { AuthMode } from '../../shared/settings.ts';
@@ -696,23 +697,30 @@ export function createConfigSource(opts: ConfigOptions = {}) {
    * mcp.json (or the code servers, or the defaults) plus each extra file. The
    * earlier entry wins on a name clash: mcp.json is the one the UI edits, so
    * an included file can add servers but never silently replace one there.
+   * Servers that survive from an extra file also carry that file as their
+   * group, so the Tools menu can keep one file's tools together.
    */
-  const mergedMcpServers = (strict = false): McpServers => {
+  const mergedMcp = (strict = false): { servers: McpServers; groups: Record<string, McpServerGroup> } => {
     const parsed = JSON.parse(readMcp());
     const base = parsed?.mcpServers ?? parsed;
     if (!base || typeof base !== 'object' || Array.isArray(base)) throw new Error('mcp.json must contain an object of mcpServers');
     const out: McpServers = { ...base };
+    const groups: Record<string, McpServerGroup> = {};
     for (const path of extraMcpFiles()) {
+      // The path identifies the group; its basename is all the page needs to show.
+      const group = { id: createHash('sha256').update(path).digest('hex').slice(0, 12), label: basename(path) };
       for (const [name, spec] of Object.entries(readExtraMcp(path, strict))) {
         if (Object.hasOwn(out, name)) {
           log.warn(`mcp server "${name}" in ${path} is already defined; keeping the earlier entry`);
           continue;
         }
         out[name] = spec;
+        groups[name] = group;
       }
     }
-    return out;
+    return { servers: out, groups };
   };
+  const mergedMcpServers = (strict = false): McpServers => mergedMcp(strict).servers;
 
   return {
     load,
@@ -725,6 +733,10 @@ export function createConfigSource(opts: ConfigOptions = {}) {
     /** The merged server map, throwing on bad JSON or a bad extra file -- for tooling that must not guess. */
     strictMcpServers(): McpServers {
       return mergedMcpServers(true);
+    },
+    /** Which extra MCP file each imported server came from, for the Tools menu's file groups. */
+    mcpServerGroups(): Record<string, McpServerGroup> {
+      try { return mergedMcp().groups; } catch { return {}; }
     },
     /** Users pinned in code's access.users: admins cannot overrule these. */
     codeAccessUsers: (): NonNullable<AccessConfig['users']> => ({ ...(code.access?.users || {}) }),

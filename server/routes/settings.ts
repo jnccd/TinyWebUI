@@ -150,6 +150,19 @@ export function settingsRoutes({ config, configFor, hub, saveConfig, toolsView }
       if (disabled) set.add(name); else set.delete(name);
       saveConfig({ disabledTools: [...set] }, actor(auth));
       return json(res, 200, toolsView());
+    } },
+
+    // A whole imported file's tools, switched together from its Tools-menu
+    // group: one save and one reply instead of one request per tool.
+    { method: 'POST', path: /^\/api\/tools\/toggle-many$/, feature: FEATURE.TOOLS, handle: async ({ req, res, auth }) => {
+      const { names, disabled } = await readJson(req);
+      if (!Array.isArray(names) || !names.length || !names.every((n) => typeof n === 'string' && n) || typeof disabled !== 'boolean') {
+        return json(res, 400, { error: 'names must be a non-empty list of tool names, and disabled a boolean' });
+      }
+      const set = new Set(config().disabledTools || []);
+      for (const name of names as string[]) { if (disabled) set.add(name); else set.delete(name); }
+      saveConfig({ disabledTools: [...set] }, actor(auth));
+      return json(res, 200, toolsView());
     } }
   ];
 }

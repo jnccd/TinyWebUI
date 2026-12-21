@@ -101,10 +101,18 @@ export interface ToolView {
 /** A tool's own approval: 'default' follows the global toolApproval. */
 export type ToolOverride = 'ask' | 'auto' | 'default';
 
+/** The extra mcp.json file a server was imported from: a stable id and its file name. */
+export interface McpServerGroup {
+  id: string;
+  label: string;
+}
+
 /** An MCP server's connection, as the tools panel shows it. */
 export interface McpServerStatus {
   name: string;
   status: 'ok' | 'disabled' | 'error';
+  /** Set for servers that came from an additional MCP file; null for mcp.json and bundled servers. */
+  group: McpServerGroup | null;
   error: string | null;
   /** What to install when the server's launcher is missing. */
   install: { name: string, url: string } | null;

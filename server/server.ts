@@ -295,10 +295,11 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
       const { cfg, hub } = app;
       const inv = hub.inventory(cfg.disabledTools);
       const mark = <T extends { name: string }>(t: T) => ({ ...t, approval: overrideFor(cfg, t.name) });
+      const groups = source.mcpServerGroups();
       return {
         // Built-ins never ask, so they carry no approval state to show.
         internal: inv.internal.filter((t) => imageGenerationOn(cfg) || t.name !== GENERATE_IMAGE),
-        servers: inv.servers.map((s) => ({ ...s, tools: s.tools.map(mark) })),
+        servers: inv.servers.map((s) => ({ ...s, group: groups[s.name] ?? null, tools: s.tools.map(mark) })),
         disabledTools: cfg.disabledTools || [],
         toolApproval: cfg.toolApproval
       };
