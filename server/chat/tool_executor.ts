@@ -45,6 +45,15 @@ function stableKey(value: unknown): string {
   return JSON.stringify(value) ?? 'undefined';
 }
 
+/** Consecutive failed results from one tool before the turn is made to answer. */
+const REPEATED_TOOL_FAILURES = 3;
+
+/** A result that made no progress: an error, a refused duplicate, or a decline. */
+function failedResult(text: string): boolean {
+  const trimmed = text.trimStart();
+  return /^(?:Error\b|Skipped:)/i.test(trimmed) || trimmed.startsWith('The user declined this call to ');
+}
+
 /**
  * TinyWebUI's tool policy, as the loop's `executeToolBatch`: argument
  * validation, duplicate suppression, approvals, MCP dispatch, artifacts and
@@ -71,6 +80,11 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
   // did this. Anything else -- a browser snapshot after a click, a list after a
   // create -- is run again, because its answer may well have changed.
   const seenCalls = new Map<string, number>();
+  // A model can keep trying variants of one broken call even after every one
+  // fails. After a short streak the next round is a tools-disabled answer
+  // instead of another pointless batch. A success clears that tool's streak.
+  const failures = new Map<string, number>();
+  let looped = false;
   // "Always allow" is saved by the server, but this turn's cfg is a snapshot
   // taken before it; remembered here so the next call in the turn doesn't ask.
   const allowedNow = new Set<string>();
@@ -246,6 +260,16 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
     if (parallel) await Promise.all(prepared.map((p, i) => finish(p, calls[i])));
     else for (const [i, p] of prepared.entries()) await finish(p, calls[i]);
 
+    // Decide the streak before writing the messages, so the last result can
+    // carry the note the model needs on its forced final call.
+    for (const p of prepared) {
+      const text = String(p.result);
+      if (failedResult(text)) failures.set(p.name, (failures.get(p.name) ?? 0) + 1);
+      else failures.delete(p.name);
+    }
+    if ([...failures.values()].some((n) => n >= REPEATED_TOOL_FAILURES)) looped = true;
+    const stalled = [...failures].filter(([, n]) => n >= REPEATED_TOOL_FAILURES).map(([name]) => `"${name}"`).join(', ');
+
     // Persisted in the order the model made the calls, whatever order they finished in.
     const out: Delivered<StoredToolMessage>[] = [];
     for (const [i, call] of calls.entries()) {
@@ -258,7 +282,11 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
       // artifact keeps the raw output; the budget footer is harness chatter.
       const artifactId = store.messages.addArtifact(chatId, { toolName: name, args, content: text });
       const footer = i === calls.length - 1 ? roundFooter(round) : '';
-      const msg: NewMessage & { content: string } = { role: 'tool', tool_call_id: call.id, content: text + footer, artifact_id: artifactId };
+      const guardNote = looped && i === calls.length - 1 && stalled
+        ? `\n\n[Repeated failures from ${stalled}. Tools are disabled for the next reply:`
+          + ' answer from the successful results already gathered.]'
+        : '';
+      const msg: NewMessage & { content: string } = { role: 'tool', tool_call_id: call.id, content: text + footer + guardNote, artifact_id: artifactId };
 
       store.messages.add(chatId, msg);
       out.push({
@@ -270,5 +298,5 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
     return out;
   };
 
-  return { execute, stopRequested: () => stop };
+  return { execute, stopRequested: () => stop, loopDetected: () => looped };
 }

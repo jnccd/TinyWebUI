@@ -11,6 +11,8 @@ export interface AgentRuntime<A extends ChatMessage = ChatMessage, M = ChatMessa
   executeToolBatch(calls: ToolCall[], ctx: RoundContext): Promise<Delivered<M>[]>;
   onEvent?: Emit;
   shouldContinue?(ctx: { round: number; assistant: A; results: Delivered<M>[] }): Promise<boolean> | boolean;
+  /** Optional; when true the next round is a tools-disabled answer, not another tool batch. */
+  forceAnswer?(): boolean;
   pendingInput?: ((ctx: { round: number }) => Promise<Delivered<M>[]>) | null;
 }
 
@@ -59,11 +61,14 @@ export async function runAgentLoop<A extends ChatMessage, M>({ messages, maxRoun
   // One extra pass past the budget: tools are mechanically refused there, so the
   // model spends it writing an answer instead of leaving the turn unfinished.
   for (let round = 0; round <= maxRounds; round++) {
-    const lastCall = round === maxRounds;
+    const forced = runtime.forceAnswer?.() ?? false;
+    const lastCall = round === maxRounds || forced;
     if (lastCall) {
       emit({
         type: EVENT.NOTICE,
-        text: `Tool budget spent (${maxRounds} rounds) — answering with what was gathered.`
+        text: round === maxRounds
+          ? `Tool budget spent (${maxRounds} rounds) — answering with what was gathered.`
+          : 'A tool failed repeatedly without progress — answering with what has been gathered.'
       });
     }
 

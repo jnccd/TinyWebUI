@@ -276,6 +276,7 @@ export async function runChat({
         emit({ type: EVENT.USER, content });
         return { wire: msg, message: msg };
       })),
+      forceAnswer: () => tools_.loopDetected(),
       shouldContinue: async ({ round, assistant, results }) => {
         if (tools_.stopRequested()) return false;
         try {
@@ -526,8 +527,8 @@ async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled,
   // sees it too and knows the question went unanswered.
   if (!content.trim() && !toolCalls.some(Boolean)) {
     content = lastCall
-      ? '(No answer: the tool budget ran out and the model replied without text. Ask again'
-        + ' to have it answer from what it gathered, or raise maxToolRounds.)'
+      ? '(No answer: tool use ended and the model replied without text. Ask again to have it'
+        + ' answer from what it gathered.)'
       : '(The model returned an empty reply.)';
     emit({ type: EVENT.TEXT, delta: content });
   }

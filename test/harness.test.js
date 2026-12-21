@@ -55,16 +55,17 @@ async function drive(replies, { hub = fakeHub(), cfg = {} } = {}) {
   const store = new Store(':memory:');
   const chat = store.chats.create({ title: 't' });
   store.messages.add(chat.id, { role: 'user', content: 'go' });
+  const events = [];
   try {
     await runChat({
       cfg: { baseUrl: provider.baseUrl, apiKey: 'k', model: 'm', systemPrompt: 'sys', maxToolRounds: 4, ...cfg },
       chatId: chat.id, store, tools: TOOLS, hub,
-      emit: () => {}, signal: new AbortController().signal
+      emit: (e) => events.push(e), signal: new AbortController().signal
     });
   } finally {
     provider.close();
   }
-  return { hub, seen: provider.seen, rows: store.messages.list(chat.id) };
+  return { hub, seen: provider.seen, rows: store.messages.list(chat.id), events };
 }
 
 test('an identical call to a tool that has not declared itself idempotent runs again', async () => {
@@ -99,6 +100,35 @@ test('malformed arguments are refused, not run on defaults', async () => {
   const result = rows.find((r) => r.role === 'tool');
   assert.match(result.content, /were not valid JSON/);
   assert.match(result.content, /tool was not called/);
+});
+
+test('three failed results from one tool force a final tools-disabled answer', async () => {
+  const { hub, seen, rows, events } = await drive([
+    { calls: [['search', '{"q":"1"}']] },
+    { calls: [['search', '{"q":"2"}']] },
+    { calls: [['search', '{"q":"3"}']] },
+    { text: 'Answer from what was already gathered.' }
+  ], { hub: fakeHub({ results: { search: 'Error: no captions found' } }) });
+
+  assert.equal(hub.calls.length, 3, 'the third failure is the last call tried');
+  assert.equal(seen.length, 4, 'the next round is the answer, not another tool call');
+  assert.equal(seen[3].tool_choice, 'none');
+  assert.ok(events.some((e) => e.type === 'notice' && /failed repeatedly/.test(e.text)));
+  assert.match(rows.filter((r) => r.role === 'tool').at(-1).content, /Repeated failures from "search"/);
+  assert.equal(rows.at(-1).content, 'Answer from what was already gathered.');
+});
+
+test('a success clears a tool\'s failure streak', async () => {
+  const { hub, seen, events } = await drive([
+    { calls: [['search', '{"q":"1"}']] },
+    { calls: [['search', '{"q":"2"}']] },
+    { calls: [['search', '{"q":"3"}']] },
+    { text: 'done' }
+  ], { hub: fakeHub({ results: { search: (args) => args.q === '3' ? 'found it' : 'Error: no captions found' } }) });
+
+  assert.equal(hub.calls.length, 3);
+  assert.ok(!events.some((e) => e.type === 'notice' && /failed repeatedly/.test(e.text)));
+  assert.notEqual(seen.at(-1).tool_choice, 'none', 'the normal answer after the success was not forced');
 });
 
 test('the budget rides in the system prompt and on each round\'s last result, never as a mid-conversation system message', async () => {
@@ -213,7 +243,7 @@ test('a final pass that comes back empty says so instead of storing a blank answ
   const last = rows.at(-1);
   assert.equal(last.role, 'assistant');
   assert.equal(last.tool_calls_json, null);
-  assert.match(last.content, /^\(No answer: the tool budget ran out/);
+  assert.match(last.content, /^\(No answer: tool use ended/);
 });
 
 test('an empty reply mid-budget is marked too', async () => {
