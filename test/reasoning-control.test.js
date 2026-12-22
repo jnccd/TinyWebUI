@@ -47,6 +47,85 @@ test('the control route is found, probed once, and targets the completion id', a
   }
 });
 
+test('skip during a tool call abandons the tool and the final answer reasoning, then answers', async () => {
+  const chatBodies = [];
+  const controlBodies = [];
+  const pending = new Map();
+  let toolStarted;
+  const started = new Promise((resolve) => { toolStarted = resolve; });
+  const srv = createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => { body += d; });
+    req.on('end', () => {
+      const parsed = JSON.parse(body || '{}');
+      if (req.url.endsWith('/chat/completions/control')) {
+        controlBodies.push(parsed);
+        res.writeHead(200, { 'content-type': 'application/json' });
+        if (parsed.id === '__tinysuite_reasoning_probe__') return res.end(JSON.stringify({ success: false }));
+        res.end(JSON.stringify({ success: true }));
+        pending.get(parsed.id)?.();
+        return;
+      }
+      if (req.url.endsWith('/chat/completions')) {
+        chatBodies.push(parsed);
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        if (chatBodies.length === 1) {
+          res.write(`data: ${JSON.stringify({ id: 'cmpl-1', choices: [{ delta: { reasoning_content: 'I should look this up' } }] })}\n\n`);
+          res.write(`data: ${JSON.stringify({ id: 'cmpl-1', choices: [{ delta: { tool_calls: [{ index: 0, id: 'c1', type: 'function', function: { name: 'search', arguments: '{"q":"slow"}' } }] }, finish_reason: 'tool_calls' }] })}\n\n`);
+          res.end('data: [DONE]\n\n');
+          return;
+        }
+        res.write(`data: ${JSON.stringify({ id: 'cmpl-2', choices: [{ delta: { reasoning_content: 'Answering now' } }] })}\n\n`);
+        pending.set('cmpl-2', () => {
+          res.write(`data: ${JSON.stringify({ id: 'cmpl-2', choices: [{ delta: { content: 'final answer' }, finish_reason: 'stop' }], usage: { prompt_tokens: 5, completion_tokens: 2 } })}\n\n`);
+          res.end('data: [DONE]\n\n');
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+  });
+  const port = await new Promise((r) => srv.listen(0, '127.0.0.1', () => r(srv.address().port)));
+  const store = new Store(':memory:');
+  try {
+    const chat = store.chats.create({ title: 'Skip tools' });
+    store.messages.add(chat.id, { role: 'user', content: 'look this up' });
+    const app = {
+      store,
+      cfg: { ...DEFAULTS, baseUrl: `http://127.0.0.1:${port}`, apiKey: 'k', model: 'm.gguf', autoTitle: false, toolApproval: 'off', retrieval: { mode: 'lexical' } },
+      hub: {
+        instructionsBlock: () => '',
+        call: async () => { toolStarted(); return new Promise(() => {}); }
+      },
+      retrieval: { ingest: async () => {} },
+      onRunIdle: () => {}
+    };
+    const runs = createRuns(app);
+    const tool = [{ type: 'function', function: { name: 'search', description: '', parameters: { type: 'object', properties: {} } } }];
+    const finished = new Promise((resolve) => {
+      runs.start({ chat, tools: tool, onFinish: () => resolve() });
+    });
+    await started;
+    const run = runs.get(chat.id);
+    assert.ok(run, 'the turn is active while its tool runs');
+    assert.deepEqual(await runs.skipReasoning(chat.id), { ok: true });
+    await finished;
+
+    assert.equal(chatBodies.length, 2, 'one tool round and one final answer round');
+    assert.equal(chatBodies[1].tool_choice, 'none', 'the final answer is not allowed to call tools');
+    assert.ok(controlBodies.some((b) => b.id === 'cmpl-2'), 'the final answer reasoning was ended too');
+    assert.ok(run.events.some((e) => e.type === 'tool_call' && e.skip === true), 'the page is told the tool call can be skipped');
+    assert.ok(run.events.some((e) => e.type === 'notice' && /skipped the tool work/.test(e.text)));
+    const rows = store.messages.list(chat.id);
+    assert.match(rows.find((r) => r.role === 'tool').content, /^Skipped:/);
+    assert.equal(rows.at(-1).content, 'final answer');
+  } finally {
+    await new Promise((r) => srv.close(r));
+    store.close?.();
+  }
+});
+
 test('a running completion is armed, its id is captured, and skip targets it', async () => {
   const chatBodies = [];
   const controlBodies = [];

@@ -417,11 +417,11 @@ export const useChat = defineStore('chat', () => {
     try { await api.post(`/api/chats/${chatId.value}/stop`); } catch (err) { addError(`couldn't stop: ${err.message}`); }
   }
 
-  /** Ends the model's current reasoning block, so its answer starts now. */
+  /** Ends the model's current reasoning and tool work, so its answer starts now. */
   async function skipReasoning() {
     if (!chatId.value) return;
     try { await api.post(`/api/chats/${chatId.value}/skip-reasoning`); }
-    catch (err) { addError(`couldn't skip reasoning: ${err.message}`); }
+    catch (err) { addError(`couldn't skip to the answer: ${err.message}`); }
   }
 
   /* ---------- queued and held input ---------- */

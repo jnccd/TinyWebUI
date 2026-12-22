@@ -13,6 +13,8 @@ export interface AgentRuntime<A extends ChatMessage = ChatMessage, M = ChatMessa
   shouldContinue?(ctx: { round: number; assistant: A; results: Delivered<M>[] }): Promise<boolean> | boolean;
   /** Optional; when true the next round is a tools-disabled answer, not another tool batch. */
   forceAnswer?(): boolean;
+  /** Why the next round is forced, for the notice; null lets the loop use its default. */
+  forceAnswerReason?(): string | null;
   pendingInput?: ((ctx: { round: number }) => Promise<Delivered<M>[]>) | null;
 }
 
@@ -68,7 +70,7 @@ export async function runAgentLoop<A extends ChatMessage, M>({ messages, maxRoun
         type: EVENT.NOTICE,
         text: round === maxRounds
           ? `Tool budget spent (${maxRounds} rounds) — answering with what was gathered.`
-          : 'A tool is repeating without making progress — answering with what has been gathered.'
+          : runtime.forceAnswerReason?.() || 'A tool is repeating without making progress — answering with what has been gathered.'
       });
     }
 

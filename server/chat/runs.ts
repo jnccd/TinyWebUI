@@ -52,6 +52,11 @@ export interface Run {
   emit: Emit;
   /** The completion id and endpoint currently streaming, for llama.cpp's Skip reasoning. */
   completion: { cfg: Config; id: string } | null;
+  /** The user asked to skip tools/reasoning and get the final answer. */
+  skipAc: AbortController;
+  skipToAnswer: boolean;
+  /** The completion whose reasoning was already ended, so it is not asked twice. */
+  autoSkippedId: string | null;
 }
 
 export interface RunOptions {
@@ -151,7 +156,10 @@ export function createRuns(app: RunsApp) {
       question: null,
       unattended,
       emit,
-      completion: null
+      completion: null,
+      skipAc: new AbortController(),
+      skipToAnswer: false,
+      autoSkippedId: null
     };
     runs.set(chat.id, run);
     // A stop settles every open question as "no", so the loop can unwind
@@ -200,6 +208,15 @@ export function createRuns(app: RunsApp) {
       run.events.push(event);
       for (const sub of run.subs) {
         try { sub.write(`data: ${JSON.stringify(event)}\n\n`); } catch { run.subs.delete(sub); }
+      }
+      // After a skip to the answer, don't let the final round burn more time
+      // thinking either. End each later completion's reasoning once, through
+      // llama.cpp's control route, until its answer starts.
+      if (run.skipToAnswer && event.type === EVENT.REASONING && event.skip && run.completion
+          && run.autoSkippedId !== run.completion.id) {
+        const active = run.completion;
+        run.autoSkippedId = active.id;
+        void skipProviderReasoning(active.cfg, active.id).catch((err) => log.warn(`skip reasoning failed: ${err.message}`));
       }
     }
 
@@ -296,6 +313,7 @@ export function createRuns(app: RunsApp) {
         await runChat({
           cfg, entryId: entry?.id ?? null, chatId: chat.id, store, tools: offered, hub: app.hub, emit, signal: run.ac.signal, historyFromSeq, unattended, approve, takeInput, askUser,
           contextWindow: entry?.contextWindow ?? null,
+          skipSignal: run.skipAc.signal,
           onCompletion: (completion) => { run.completion = completion; },
           assistant: assistant && {
             policy: approvalPolicy(assistant.approval, app.hub), screenshots: assistant.screenshots, plain: assistant.plain,
@@ -358,12 +376,27 @@ export function createRuns(app: RunsApp) {
     return run;
   }
 
-  /** Ends the active completion's reasoning block, when one is armed and still running. */
+  /**
+   * The user pressed Skip: stop waiting on tools now and force a final answer,
+   * ending the active reasoning block when there is one. The next model round
+   * is tools-disabled; any reasoning it starts is ended through llama.cpp too.
+   */
   async function skipReasoning(chatId: string): Promise<{ ok: true } | { ok: false; error: string }> {
     const run = runs.get(chatId);
-    const active = run?.completion;
-    if (!run || run.done || !active) return { ok: false, error: 'No reasoning is being generated right now.' };
-    return skipProviderReasoning(active.cfg, active.id);
+    if (!run || run.done) return { ok: false, error: 'No active turn is running.' };
+    run.skipToAnswer = true;
+    // Wake anything waiting on the person, the same way Stop does: the answer
+    // is now what matters, not an approval or question.
+    for (const { resolve } of run.approvals.values()) resolve('deny');
+    run.approvals.clear();
+    run.question?.settle('cancelled');
+    run.skipAc.abort();
+    const active = run.completion;
+    if (active && active.cfg.reasoningControl) {
+      run.autoSkippedId = active.id;
+      return skipProviderReasoning(active.cfg, active.id);
+    }
+    return { ok: true };
   }
 
   /** Points one response at a run: the backlog from `from`, then the live rest. */

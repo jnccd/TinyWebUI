@@ -93,7 +93,7 @@ function resultSignature(text: string, args: ToolArgs): string {
  * stubbing. State that spans the turn (seen calls, "always allow") lives in
  * the closure, so one executor serves exactly one turn.
  */
-export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered = null, policy = null, screenshots = false, persona = null, emit, unattended, approve, askUser, footer: roundFooter, hooks, signal }: {
+export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered = null, policy = null, screenshots = false, persona = null, emit, unattended, approve, askUser, footer: roundFooter, hooks, signal, skipSignal }: {
   // Pictures tools make for the person (browser screenshots) stream to the page: the assistant chat's, when on.
   screenshots?: boolean;
   // An assistant with memory of its own: per-person servers see it as this identity, not the person's (McpHub.clientFor).
@@ -105,6 +105,8 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
   policy?: ((name: string, args: ToolArgs) => 'ask' | 'auto' | null) | null;
   approve: Approve | null; askUser: ((request: AskRequest) => Promise<AskOutcome>) | null;
   footer: (round: number) => string; hooks: Hooks; signal?: AbortSignal;
+  /** The user asked for the final answer now: stop waiting on tools without stopping the turn. */
+  skipSignal?: AbortSignal;
 }) {
   const toolCtx = { store, chatId, userId, persona, budget: cfg.expandCharBudget || 8000, unattended, askUser: unattended ? null : askUser };
   // Same tool name + same args, seen earlier in this turn, on a tool that has
@@ -142,6 +144,7 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
   };
 
   const STOPPED = 'Error: the run was stopped before this call finished.';
+  const SKIPPED = 'Skipped: the user asked for the final answer before this call finished.';
 
   /** Approval, as the first beforeToolCall hook. */
   const approval = async ({ name, args, call }: CallContext) => {
@@ -196,7 +199,8 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
     if (!badArgs && (args === null || typeof args !== 'object' || Array.isArray(args))) {
       badArgs = 'arguments must be a JSON object';
     }
-    emit({ type: EVENT.TOOL_CALL, id: call.id, name, args: badArgs ? {} : args });
+    emit({ type: EVENT.TOOL_CALL, id: call.id, name, args: badArgs ? {} : args, ...(cfg.reasoningControl ? { skip: true } : {}) });
+    if (skipSignal?.aborted) return { name, args: badArgs ? {} : args, result: SKIPPED };
 
     if ('error' in resolved) return { name, args: badArgs ? {} : args, result: resolved.error };
     if (badArgs) {
@@ -236,6 +240,7 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
       blocked = `Error: a policy check for "${name}" failed (${err.message}), so the tool was not`
         + ' called. Continue without it.';
     }
+    if (skipSignal?.aborted) return { name, args, result: SKIPPED };
     if (blocked !== null) return { name, args, result: blocked };
     seenCalls.set(dupKey, round);
     return { name, args, run: ctx };
@@ -248,10 +253,16 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
    */
   const run = async (ctx: CallContext, pictures: UserImage[]) => {
     if (signal?.aborted) return STOPPED;
+    if (skipSignal?.aborted) return SKIPPED;
     let onAbort: (() => void) | undefined;
+    let onSkip: (() => void) | undefined;
     const stopped = new Promise<typeof STOPPED>((r) => {
       onAbort = () => r(STOPPED);
       signal?.addEventListener('abort', onAbort, { once: true });
+    });
+    const skipped = new Promise<typeof SKIPPED>((r) => {
+      onSkip = () => r(SKIPPED);
+      skipSignal?.addEventListener('abort', onSkip, { once: true });
     });
     try {
       // A picture for the person goes out tagged with its call.
@@ -261,14 +272,16 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
       // The model's copy is held for the next request's tail, never stored:
       // only the run that made it sends it, so it costs no cache to drop.
       const onModelImage = (img: UserImage) => { pictures.push(img); };
-      const result = await Promise.race([hub.call(ctx.name, ctx.args, { ...toolCtx, onImage, onModelImage }), stopped]);
-      if (result === STOPPED) return result;
+      const result = await Promise.race([hub.call(ctx.name, ctx.args, { ...toolCtx, onImage, onModelImage }), stopped, skipped]);
+      if (result === STOPPED || result === SKIPPED) return result;
       return await after({ ...ctx, result });
     } catch (err) {
       if (signal?.aborted) return STOPPED;
+      if (skipSignal?.aborted) return SKIPPED;
       throw err;
     } finally {
       signal?.removeEventListener('abort', onAbort!);
+      skipSignal?.removeEventListener('abort', onSkip!);
     }
   };
 
@@ -280,10 +293,15 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
     // lands while one waits for approval must still answer all of them.
     for (const call of calls) {
       try {
-        prepared.push(signal?.aborted ? { name: call.function.name, args: {}, result: STOPPED } : await prepare(call, round));
+        prepared.push(signal?.aborted
+          ? { name: call.function.name, args: {}, result: STOPPED }
+          : skipSignal?.aborted
+            ? { name: call.function.name, args: {}, result: SKIPPED }
+            : await prepare(call, round));
       } catch (err) {
-        if (!signal?.aborted) throw err;
-        prepared.push({ name: call.function.name, args: {}, result: STOPPED });
+        if (signal?.aborted) prepared.push({ name: call.function.name, args: {}, result: STOPPED });
+        else if (skipSignal?.aborted) prepared.push({ name: call.function.name, args: {}, result: SKIPPED });
+        else throw err;
       }
     }
 
@@ -301,6 +319,10 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
     // carry the note the model needs on its forced final call.
     for (const p of prepared) {
       const text = String(p.result);
+      if (skipSignal?.aborted && text === SKIPPED) {
+        failures.delete(p.name);
+        continue;
+      }
       if (failedResult(text)) {
         failures.set(p.name, (failures.get(p.name) ?? 0) + 1);
         const state = resultsSeen.get(p.name);
@@ -321,6 +343,7 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
     const repeatedStalled = [...noProgress].map((name) => `"${name}"`).join(', ');
     if (failedStalled || repeatedStalled) looped = true;
     const guardNotes = [
+      skipSignal?.aborted ? 'The user skipped the remaining tool work' : '',
       failedStalled ? `Repeated failures from ${failedStalled}` : '',
       repeatedStalled ? `No new information from ${repeatedStalled} after repeated calls` : ''
     ].filter(Boolean);
@@ -337,7 +360,7 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
       // artifact keeps the raw output; the budget footer is harness chatter.
       const artifactId = store.messages.addArtifact(chatId, { toolName: name, args, content: text });
       const footer = i === calls.length - 1 ? roundFooter(round) : '';
-      const guardNote = looped && i === calls.length - 1 && guardNotes.length
+      const guardNote = (looped || skipSignal?.aborted) && i === calls.length - 1 && guardNotes.length
         ? `\n\n[${guardNotes.join('; ')}. Tools are disabled for the next reply:`
           + ' answer from the successful results already gathered.]'
         : '';
@@ -353,5 +376,10 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
     return out;
   };
 
-  return { execute, stopRequested: () => stop, loopDetected: () => looped };
+  const loopReason = () => {
+    if (skipSignal?.aborted) return 'The user skipped the tool work — answering with what has been gathered.';
+    if (looped) return 'A tool is repeating without making progress — answering with what has been gathered.';
+    return null;
+  };
+  return { execute, stopRequested: () => stop, loopDetected: () => looped || Boolean(skipSignal?.aborted), loopReason };
 }

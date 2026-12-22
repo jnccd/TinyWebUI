@@ -3,12 +3,13 @@
  * The message box. While a turn runs, the arrow is Stop until something is
  * typed; then it becomes a Steer button that injects the text at the next safe
  * point (Enter steers too, Alt+Enter holds it for later). A llama.cpp endpoint
- * that is still reasoning gets a Skip reasoning button beside it. Staged files
- * sit inside the box, above the text, so what goes with the message is read
- * with it.
+ * that is reasoning or running a tool call gets a Skip to answer button beside
+ * it. Staged files sit inside the box, above the text, so what goes with the
+ * message is read with it.
  */
 import { useAssistant } from '../../stores/assistant.ts';
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { canSkipToAnswer } from '../../model/turn_model.ts';
 import { useChat } from '../../stores/chat.ts';
 import { useUi } from '../../stores/ui.ts';
 import { useAttachments } from '../../stores/attachments.ts';
@@ -33,6 +34,7 @@ const steering = computed(() => chat.busy && Boolean(chat.draft.trim()));
 // Nothing typed and nothing attached: the arrow has nothing to send, and says so by greying out.
 const nothing = computed(() => !chat.busy && !chat.draft.trim() && !attachments.pending.length);
 const sendLabel = computed(() => (stop.value ? 'Stop' : steering.value ? 'Steer the current turn' : 'Send'));
+const skipAvailable = computed(() => canSkipToAnswer(chat.model, chat.busy));
 
 function autosize() {
   const el = input.value;
@@ -69,8 +71,8 @@ onMounted(() => { if (!ui.narrow) input.value?.focus(); });
     <textarea id="input" ref="input" v-model="chat.draft" class="composer-input" rows="1" aria-label="Message"
               :placeholder="chat.busy ? 'Add a message to this turn…' : chat.messenger ? `Message ${assistants.name}…` : 'Ask anything…'" @keydown="onKey" @paste="bar?.onPaste($event)" />
     <ComposerBar ref="bar" :centred="chat.empty">
-      <button v-if="chat.busy && chat.model.thought?.skip" type="button" class="composer-skip" :disabled="skipBusy"
-              aria-label="Skip reasoning" title="Skip reasoning — start the answer now" @click="skipReasoning">
+      <button v-if="skipAvailable" type="button" class="composer-skip" :disabled="skipBusy"
+              aria-label="Skip to answer" title="Skip tools and reasoning — answer now" @click="skipReasoning">
         <Icon name="skip" />
       </button>
       <button id="send" class="primary composer-send" type="submit" :class="{ stop, steer: steering }" :disabled="nothing" :aria-label="sendLabel"

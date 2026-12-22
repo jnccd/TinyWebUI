@@ -92,13 +92,16 @@ export async function runChat({
   contextWindow = null,
   // The provider completion currently streaming, for llama.cpp's reasoning
   // control: set once its id arrives and cleared when that round is over.
-  onCompletion = null
+  onCompletion = null,
+  skipSignal = undefined
 }: {
   cfg: Config; chatId: string; store: Store; tools: ToolDef[]; hub: McpHub; emit: Emit; signal?: AbortSignal; entryId?: string | null;
   historyFromSeq?: number | null; unattended?: boolean; approve?: Approve | null; hooks?: Hooks; contextWindow?: number | null;
   takeInput?: (() => string[] | Promise<string[]>) | null; askUser?: ((request: AskRequest) => Promise<AskOutcome>) | null;
   assistant?: AssistantRun | null;
   onCompletion?: ((active: { cfg: Config; id: string } | null) => void) | null;
+  /** The user asked for the final answer now: skip waiting on tools without stopping the turn. */
+  skipSignal?: AbortSignal;
 }): Promise<(AssistantMessage | NewMessage)[]> {
   const maxRounds = Math.max(1, cfg.maxToolRounds || 12);
   const operatorPrompt = cfg.systemPrompt;
@@ -252,7 +255,7 @@ export async function runChat({
   // the chat record, so it is the owner the route already authorised and not
   // anything the caller, the browser or the model could name.
   const userId = store.chats.get(chatId, ALL_USERS)?.user_id ?? null;
-  const tools_ = toolExecutor({ cfg, chatId, userId, store, hub, offered: tools.map((t) => t.function.name), policy: assistant?.policy ?? null, screenshots: assistant ? assistant.screenshots : true, persona: assistant?.persona ?? null, emit, unattended, approve, askUser, footer: (round) => budgetFooter(round, maxRounds) + openTasksNote(store.chats.listTasks(chatId)), hooks, signal });
+  const tools_ = toolExecutor({ cfg, chatId, userId, store, hub, offered: tools.map((t) => t.function.name), policy: assistant?.policy ?? null, screenshots: assistant ? assistant.screenshots : true, persona: assistant?.persona ?? null, emit, unattended, approve, askUser, footer: (round) => budgetFooter(round, maxRounds) + openTasksNote(store.chats.listTasks(chatId)), hooks, signal, skipSignal });
   const saved: { assistant: AssistantMessage; seq: number }[] = [];
   const appended = await runAgentLoop<AssistantMessage, NewMessage>({
     messages: working,
@@ -277,6 +280,7 @@ export async function runChat({
         return { wire: msg, message: msg };
       })),
       forceAnswer: () => tools_.loopDetected(),
+      forceAnswerReason: () => tools_.loopReason(),
       shouldContinue: async ({ round, assistant, results }) => {
         if (tools_.stopRequested()) return false;
         try {

@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EVENT } from '../shared/events.ts';
 import {
-  createModel, applyEvent, replay, finishTurn, beginTurn, statusOf, tally, questionSeqs, adoptSeqs,
+  createModel, applyEvent, replay, finishTurn, beginTurn, statusOf, canSkipToAnswer, tally, questionSeqs, adoptSeqs,
   type Model, type StreamEvent, type StoredMessage
 } from '../web/src/model/turn_model.ts';
 
@@ -168,6 +168,31 @@ test('the answer is only the prose still standing at the end', () => {
   assert.equal(turn.answer, 'Done.');
   assert.deepEqual(turn.activity.filter((e) => e.kind === 'note').map((e) => e.kind === 'note' && e.text), ['Let me check.']);
   assert.equal(turn.status, null);
+});
+
+test('a live tool call carries the endpoint\'s skip-to-answer capability', () => {
+  const m = createModel();
+  applyEvent(m, { type: EVENT.TOOL_CALL, id: 'c1', name: 'search', args: {}, skip: true }, 1000);
+  const step = m.cur?.activity.find((e) => e.kind === 'tool');
+  assert.equal(step?.kind === 'tool' ? step.skip : undefined, true);
+
+  const plain = createModel();
+  applyEvent(plain, { type: EVENT.TOOL_CALL, id: 'c2', name: 'search', args: {} }, 1000);
+  const noSkip = plain.cur?.activity.find((e) => e.kind === 'tool');
+  assert.equal(noSkip?.kind === 'tool' ? noSkip.skip : undefined, undefined);
+});
+
+test('Skip to answer is offered during a skip-capable tool phase, not after the answer starts', () => {
+  const m = createModel();
+  applyEvent(m, { type: EVENT.USER, content: 'look', seq: 1, docs: [], images: [] });
+  assert.equal(canSkipToAnswer(m, true), false);
+  applyEvent(m, { type: EVENT.TOOL_CALL, id: 'c1', name: 'search', args: {}, skip: true }, 1001);
+  assert.equal(canSkipToAnswer(m, true), true);
+  applyEvent(m, { type: EVENT.TOOL_RESULT, id: 'c1', result: 'same' }, 1002);
+  assert.equal(canSkipToAnswer(m, true), true, 'the gap before the next round can be skipped too');
+  applyEvent(m, { type: EVENT.TEXT, delta: 'Answering now.' }, 1003);
+  assert.equal(canSkipToAnswer(m, true), false);
+  assert.equal(canSkipToAnswer(m, false), false);
 });
 
 test('approvals and questions are pending until the server settles them', () => {

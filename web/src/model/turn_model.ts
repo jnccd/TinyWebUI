@@ -39,6 +39,8 @@ export type ToolStep = {
   error: boolean, compacted: boolean,
   /** running, waiting (for the person), done, denied, or how a question settled. */
   state: 'running' | 'waiting' | 'done' | 'denied' | 'no answer' | 'skipped' | 'stopped',
+  /** The endpoint can skip the rest of its work and go straight to the answer. */
+  skip?: boolean,
   startedAt: number | null, endedAt: number | null
 };
 export type Entry =
@@ -126,6 +128,14 @@ export type StreamEvent = { type: string, [field: string]: any };
 
 export function createModel(chat: { id: string | null, title: string } = { id: null, title: 'New chat' }): Model {
   return { items: [], chat: { ...chat }, queue: [], tasks: null, nextRun: false, replaying: false, cur: null, thought: null, seq: 0 };
+}
+
+/** Whether the composer should offer Skip to answer right now. */
+export function canSkipToAnswer(m: Model, busy: boolean): boolean {
+  if (!busy) return false;
+  if (m.thought?.skip) return true;
+  const turn = m.cur;
+  return Boolean(turn && !turn.answer.trim() && turn.activity.some((e) => e.kind === 'tool' && e.skip));
 }
 
 const nextId = (m: Model, prefix: string) => `${prefix}${++m.seq}`;
@@ -295,7 +305,8 @@ const HANDLERS: Record<EventType, Handler> = {
     demote(m, turn);
     turn.activity.push({
       kind: 'tool', id: ev.id, name: ev.name, args: JSON.stringify(ev.args ?? {}, null, 2), arg: firstArg(ev.args),
-      result: null, error: false, compacted: false, state: 'running', startedAt: m.replaying ? null : now, endedAt: null
+      result: null, error: false, compacted: false, state: 'running', ...(ev.skip ? { skip: true } : {}),
+      startedAt: m.replaying ? null : now, endedAt: null
     });
     turn.status = statusOf(ev.name, ev.args);
   },

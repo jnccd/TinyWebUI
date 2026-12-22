@@ -14,7 +14,7 @@ export const EVENT = Object.freeze({
   TEXT: 'text',                     // a chunk of the model's answer
   REPLY: 'reply',                   // the assistant's message to the person starts; what came before was its work
   REACTION: 'reaction',             // a reaction was set on a message (the assistant chat)
-  TOOL_CALL: 'tool_call',           // the model called a tool
+  TOOL_CALL: 'tool_call',           // the model called a tool; skip: true when this run can skip to an answer
   TOOL_RESULT: 'tool_result',       // that call's result
   SCREENSHOT: 'screenshot',         // a picture of the page a browser call left, for the person (the model's copy, when its server sends one, goes only into its next request)
   APPROVAL: 'approval',             // a call waits for the user's allow / deny

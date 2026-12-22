@@ -5,7 +5,7 @@
  *
  * This is llama.cpp's own protocol, not an OpenAI one. The endpoint is probed
  * once per local connection (with a fake id, which matches nothing) so the
- * page only offers Skip reasoning where it can work.
+ * page only offers Skip to answer where it can work.
  */
 import type { ProviderConfig } from './types.ts';
 
