@@ -8,7 +8,7 @@
  * message is read with it.
  */
 import { useAssistant } from '../../stores/assistant.ts';
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { canSkipToAnswer } from '../../model/turn_model.ts';
 import { useChat } from '../../stores/chat.ts';
 import { useUi } from '../../stores/ui.ts';
@@ -35,6 +35,22 @@ const steering = computed(() => chat.busy && Boolean(chat.draft.trim()));
 const nothing = computed(() => !chat.busy && !chat.draft.trim() && !attachments.pending.length);
 const sendLabel = computed(() => (stop.value ? 'Stop' : steering.value ? 'Steer the current turn' : 'Send'));
 const skipAvailable = computed(() => canSkipToAnswer(chat.model, chat.busy));
+const skipEntering = ref(false);
+let skipEnteringTimer: ReturnType<typeof setTimeout> | undefined;
+// The skip button widens into the bar over 700ms. During that shift both it
+// and the context dial are inert, so a click aimed at where the dial was
+// cannot land on the newly appeared button.
+watch(skipAvailable, (now, before) => {
+  if (now && !before) {
+    skipEntering.value = true;
+    clearTimeout(skipEnteringTimer);
+    skipEnteringTimer = setTimeout(() => { skipEntering.value = false; skipEnteringTimer = undefined; }, 700);
+  } else if (!now) {
+    skipEntering.value = false;
+    if (skipEnteringTimer) { clearTimeout(skipEnteringTimer); skipEnteringTimer = undefined; }
+  }
+}, { immediate: true });
+onBeforeUnmount(() => { if (skipEnteringTimer) clearTimeout(skipEnteringTimer); });
 
 function autosize() {
   const el = input.value;
@@ -70,7 +86,7 @@ onMounted(() => { if (!ui.narrow) input.value?.focus(); });
     <AttachmentTray />
     <textarea id="input" ref="input" v-model="chat.draft" class="composer-input" rows="1" aria-label="Message"
               :placeholder="chat.busy ? 'Add a message to this turn…' : chat.messenger ? `Message ${assistants.name}…` : 'Ask anything…'" @keydown="onKey" @paste="bar?.onPaste($event)" />
-    <ComposerBar ref="bar" :centred="chat.empty">
+    <ComposerBar ref="bar" :centred="chat.empty" :skip-entering="skipEntering">
       <button v-if="skipAvailable" type="button" class="composer-skip" :disabled="skipBusy"
               aria-label="Skip to answer" title="Skip tools and reasoning — answer now" @click="skipReasoning">
         <Icon name="skip" />

@@ -275,7 +275,9 @@ not part of `npm test`; run it before shipping a change to the page.
   While a local llama.cpp turn is thinking or running tools, a Skip to answer
   button sits beside Stop: it ends the thought, abandons the remaining tool
   work, and forces a tools-disabled final answer, ending that answer's thought
-  too. Servers imported from one extra MCP file share one group in the Tools
+  too. It grows into the bar over 700ms, and both it and the context dial are
+  inert during that time, so a click aimed at the dial cannot land on the new
+  button. Servers imported from one extra MCP file share one group in the Tools
   menu, so a collection does not read as a pile of unrelated servers.
 
 - **One header per panel, and only a header:** the title, sub-page tabs where a

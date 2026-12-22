@@ -26,7 +26,7 @@ import CameraDialog from './CameraDialog.vue';
 import { levelName } from './levels.ts';
 import { contextUsage } from '../context_usage.ts';
 
-const props = withDefaults(defineProps<{ lane?: Lane, centred?: boolean, tools?: boolean }>(), { lane: 'compose', centred: false, tools: true });
+const props = withDefaults(defineProps<{ lane?: Lane, centred?: boolean, tools?: boolean, skipEntering?: boolean }>(), { lane: 'compose', centred: false, tools: true, skipEntering: false });
 const session = useSession();
 const config = useConfig();
 const chat = useChat();
@@ -145,7 +145,7 @@ defineExpose({ stageAll, onPaste });
   <input ref="docInput" type="file" multiple hidden :accept="DOC_ACCEPT" @change="onPicked">
   <input ref="imageInput" type="file" multiple hidden accept="image/*" @change="onPicked">
   <input ref="cameraInput" type="file" hidden accept="image/*" capture="environment" @change="onPicked">
-  <div class="composer-bar">
+  <div class="composer-bar" :class="{ 'skip-entering': skipEntering }">
     <button v-if="showAttach" :id="main ? 'attach' : undefined" ref="attachBtn" type="button" class="icon-btn composer-attach" title="Attach files"
             aria-label="Attach files" aria-haspopup="menu" :aria-expanded="menu === 'attach'" @click="toggleMenu('attach')">
       <Icon name="paperclip" />

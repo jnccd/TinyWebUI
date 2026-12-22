@@ -1438,6 +1438,7 @@ footer { padding: .25rem 1rem 1rem; }
 @media (pointer: coarse) {
   .composer .composer-bar > button { height: 2.75rem; }
   .composer .composer-bar > .composer-attach, .composer .composer-bar > .composer-skip, .composer .composer-bar > .composer-send, .composer .composer-bar > .composer-context { width: 2.75rem; }
+  .composer .composer-bar > .composer-skip { --skip-width: 2.75rem; }
   .viewer-tabs button { min-height: 2.25rem; }
 }
 .composer-model.model-chip {
@@ -1461,14 +1462,28 @@ footer { padding: .25rem 1rem 1rem; }
   background: var(--panel); color: var(--fg); font: 600 .5rem/1 var(--sans); font-variant-numeric: tabular-nums;
 }
 .composer-send { width: 2.125rem; min-width: 0; padding: 0; border-radius: var(--r-pill); }
-/* A llama.cpp endpoint can end its current thought early; this sits just left
-   of Stop (or Steer) while the thought is open. */
+/* A llama.cpp endpoint can skip its thought/tool work and answer now; this
+   sits just left of Stop (or Steer). It grows in rather than appearing under
+   a pointer already aimed at the context dial; the app disables both while it
+   enters. */
 .composer-skip {
-  width: 2.125rem; min-width: 0; padding: 0; border-radius: var(--r-pill);
+  --skip-width: 2.125rem;
+  width: var(--skip-width); min-width: 0; padding: 0; border-radius: var(--r-pill);
   background: var(--raise); border: 1px solid var(--line); color: var(--fg);
+  overflow: hidden;
+  animation: skip-button-in 700ms ease;
 }
 .composer-skip:hover { background: var(--accent-soft); }
 .composer-skip:disabled { opacity: .5; }
+.composer-bar.skip-entering .composer-skip,
+.composer-bar.skip-entering .composer-context { pointer-events: none; }
+@keyframes skip-button-in {
+  from { width: 0; margin-left: -.5rem; opacity: 0; }
+  to { width: var(--skip-width); margin-left: 0; opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer-skip { animation: none; }
+}
 /* With text typed into a running turn the arrow becomes the named action, so
    steering is visible while the primary slot still doubles as Stop when empty. */
 .composer .composer-bar > .composer-send.steer {
@@ -2245,6 +2260,7 @@ button.folder-chat:active:not(:disabled) { transform: none; }
   #menu { top: .125rem; left: .25rem; }
   main .panel-head, #shell.side-collapsed main .panel-head { padding-left: 3.25rem; }
   .composer .composer-bar > .composer-attach, .composer .composer-bar > .composer-skip, .composer .composer-bar > .composer-send { width: 2.75rem; height: 2.75rem; }
+  .composer .composer-bar > .composer-skip { --skip-width: 2.75rem; }
   /* A tool or server switch: the box stays small, the label around it takes the tap. */
   label.tgl { padding: .75rem; margin: -.75rem; }
   label.tgl input { width: 1.25rem; height: 1.25rem; }
