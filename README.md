@@ -44,7 +44,7 @@ This is [jnccd/TinyWebUI](https://github.com/jnccd/TinyWebUI), a personal fork o
 - **Sandboxed HTML previews.** HTML files made with `create_file` open in the file viewer as a preview, with a source toggle and Download. Scripts and external resources are blocked by default; a per-file checkbox opts in while keeping the page in an opaque sandbox.
 - **A visible Steer button.** While a turn runs, typing turns the send arrow into a labelled **Steer** button for interjecting at the next safe point. With nothing typed it remains **Stop**; Alt+Enter still holds a message for later.
 - **Usernames for local accounts.** Local accounts can set a username, which appears in the sidebar and people lists instead of their email. Sign-in still uses the email; gateway and OIDC names stay with the provider.
-- **Titles from the first answer.** Automatic chat titles are now requested after the first response, from your request and the answer, so retrieved details can shape the name. It is still one short extra request per new chat.
+- **Titles from the model.** Automatic chat titles are requested after the first response, from your request and the answer, so retrieved details can shape the name. An **After every answer** mode refreshes the title from the latest exchange on each answer; a manual rename is kept. Both cost one short extra request.
 - **Skip reasoning on llama.cpp.** While a local llama.cpp model is still thinking, a Skip reasoning button beside Stop uses its control route to end the thought and let the answer start. It appears only where that route was found.
 
 Everything else follows upstream. The upstream documentation below still applies unless noted.

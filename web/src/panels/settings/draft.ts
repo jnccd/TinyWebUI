@@ -28,6 +28,10 @@ export const REASONING_REPLAY = options(SETTING.REASONING_REPLAYS, {
 });
 export const LEVELS = options(SETTING.THINKING_CHOICES, LEVEL_NAMES);
 export const TOOL_APPROVALS = options(SETTING.TOOL_APPROVALS, { writes: 'MCP tools that write', all: 'Every MCP tool call', off: 'Never ask' });
+const AUTO_TITLE_LABELS: Record<string, string> = {
+  false: 'The first message', true: 'After the first answer', every: 'After every answer'
+};
+export const AUTO_TITLE_OPTIONS: [string, string][] = SETTING.AUTO_TITLE_MODES.map((mode) => [String(mode), AUTO_TITLE_LABELS[String(mode)]]);
 // How the level reaches the provider; 'auto' guesses from the endpoint (thinkingStyle in harness/provider.ts).
 export const SENDS = options(SETTING.THINKING_SENDS, {
   auto: 'Auto: guess from the endpoint',
@@ -125,7 +129,7 @@ export function fromConfig(cfg: ConfigReply): Draft {
     timezone: str(cfg.timezone),
     baseUrl: str(cfg.baseUrl),
     apiKey: '',
-    autoTitle: String(cfg.autoTitle !== false),
+    autoTitle: cfg.autoTitle === 'every' ? 'every' : cfg.autoTitle === false ? 'false' : 'true',
     expandCharBudget: str(cfg.expandCharBudget, '8000'),
     cache: String(cfg.cache !== false),
     reasoningReplay: str(cfg.reasoningReplay, 'auto'),
@@ -246,7 +250,7 @@ export function buildPatch(d: Draft, { admin, lockedKeys }: { admin: boolean, lo
       // The top-level endpoint only while it is shown; saving it otherwise
       // would bring the card back with nothing on it.
       ...(d.defaultEndpoint ? { baseUrl: (f.baseUrl || '').trim(), ...(f.apiKey ? { apiKey: f.apiKey } : {}) } : {}),
-      autoTitle: f.autoTitle === 'true',
+      autoTitle: f.autoTitle === 'every' ? 'every' : f.autoTitle === 'true',
       expandCharBudget: Number(f.expandCharBudget) || 0,
       cache: f.cache === 'true',
       reasoningReplay: f.reasoningReplay,

@@ -5,15 +5,17 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 
 import { Store } from '../server/store/index.ts';
-import { DEFAULTS } from '../server/config/config.ts';
+import { DEFAULTS, configProblems } from '../server/config/config.ts';
+import { buildPatch, fromConfig } from '../web/src/panels/settings/draft.ts';
 import { createRuns } from '../server/chat/runs.ts';
 import { TITLE_PROMPT, cleanTitle, titleSource, writeTitle } from '../server/harness/title.ts';
 
-/** A provider that answers a title request with `title` and anything else with `answer`. */
-async function provider({ title = 'Paris trip planning', answer = 'ok', delay = 0 } = {}) {
+/** A provider that answers title requests with the given titles and anything else with `answer`. */
+async function provider({ title = 'Paris trip planning', titles: titleList = null, answer = 'ok', delay = 0 } = {}) {
   const turns = [];
   const titles = [];
   const order = [];
+  let titleIndex = 0;
   const srv = createServer((req, res) => {
     let body = '';
     req.on('data', (d) => { body += d; });
@@ -22,9 +24,10 @@ async function provider({ title = 'Paris trip planning', answer = 'ok', delay = 
       const isTitle = b.messages[0].content === TITLE_PROMPT;
       (isTitle ? titles : turns).push(b);
       order.push(isTitle ? 'title' : 'turn');
+      const tone = isTitle ? (Array.isArray(titleList) ? titleList[Math.min(titleIndex++, titleList.length - 1)] : title) : answer;
       setTimeout(() => {
         res.writeHead(200, { 'content-type': 'text/event-stream' });
-        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: isTitle ? title : answer }, finish_reason: 'stop' }] })}\n\n`);
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: tone }, finish_reason: 'stop' }] })}\n\n`);
         res.write(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 30, completion_tokens: 5 } })}\n\n`);
         res.write('data: [DONE]\n\n');
         res.end();
@@ -121,6 +124,92 @@ test('with autoTitle off no title is asked for, and later turns never ask', asyn
     assert.equal(p.titles.length, 0);
     assert.equal(store.chats.byId(chat.id).title, 'first message');
   } finally { p.close(); store.close?.(); }
+});
+
+test('autoTitle every refreshes the title after each answer and keeps a manual rename', async () => {
+  const p = await provider({ titles: ['First title', 'Second title', 'Third title'], answer: 'An answer.' });
+  const store = new Store(':memory:');
+  try {
+    const chat = store.chats.create({ title: 'first' });
+    store.messages.add(chat.id, { role: 'user', content: 'first' });
+    await runTurn(store, chat, p, { titleFrom: 'first', cfg: { autoTitle: 'every' } });
+    assert.equal(store.chats.byId(chat.id).title, 'First title');
+    assert.equal(p.titles.length, 1);
+
+    store.messages.add(chat.id, { role: 'user', content: 'second' });
+    await runTurn(store, chat, p, { titleFrom: 'second', cfg: { autoTitle: 'every' } });
+    assert.equal(store.chats.byId(chat.id).title, 'Second title');
+    assert.equal(p.titles.length, 2);
+    assert.match(p.titles[1].messages[1].content, /User request:\nsecond/);
+    assert.match(p.titles[1].messages[1].content, /Assistant response:\nAn answer\./);
+
+    store.chats.rename(chat.id, 'My own name', null);
+    store.messages.add(chat.id, { role: 'user', content: 'third' });
+    await runTurn(store, chat, p, { titleFrom: 'third', cfg: { autoTitle: 'every' } });
+    assert.equal(store.chats.byId(chat.id).title, 'My own name');
+    assert.equal(p.titles.length, 2, 'a manually renamed chat does not ask again');
+  } finally { p.close(); store.close?.(); }
+});
+
+test('an assistant thread keeps the assistant name as its title', async () => {
+  const p = await provider({ title: 'Should not be used' });
+  const store = new Store(':memory:');
+  try {
+    const assistant = store.assistants.create({ name: 'Chef', prompt: 'You cook.' }, {}, null);
+    const { chat } = store.chats.threadFor(assistant.id, assistant.def.name, null);
+    store.messages.add(chat.id, { role: 'user', content: 'What is for dinner?' });
+    await runTurn(store, chat, p, { titleFrom: 'What is for dinner?', cfg: { autoTitle: 'every' } });
+    assert.equal(store.chats.byId(chat.id).title, 'Chef');
+    assert.equal(p.titles.length, 0);
+  } finally { p.close(); store.close?.(); }
+});
+
+test('the config accepts every as a title mode and refuses an unknown one', () => {
+  const cfg = { ...DEFAULTS, authMode: 'local' };
+  assert.deepEqual(configProblems({ ...cfg, autoTitle: 'every' }), []);
+  assert.match(configProblems({ ...cfg, autoTitle: 'sometimes' }).join(), /autoTitle must be one of false, true, every/);
+});
+
+test('the settings draft round-trips the every title mode', () => {
+  const draft = fromConfig({ ...DEFAULTS, autoTitle: 'every' });
+  assert.equal(draft.form.autoTitle, 'every');
+  assert.equal(buildPatch(draft, { admin: true, lockedKeys: new Set() }).autoTitle, 'every');
+});
+
+test('a real server refreshes the title after every message until a manual rename', async () => {
+  const p = await provider({ titles: ['First title', 'Second title', 'Third title'], answer: 'An answer.' });
+  const { start } = await import('../server/server.ts');
+  const srv = await start({
+    port: 0, host: '127.0.0.1', configFile: false, dbPath: ':memory:', mcpServers: {},
+    config: { authMode: 'local', baseUrl: p.baseUrl, apiKey: 'k', model: 'm', autoTitle: 'every', retrieval: { mode: 'lexical' } }
+  });
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  const send = async (message) => {
+    const res = await fetch(`${base}/api/chat`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chatId: 'every-title', message })
+    });
+    await res.text();
+    return res.status;
+  };
+  try {
+    assert.equal(await send('first'), 200);
+    assert.equal((await (await fetch(`${base}/api/chats/every-title`)).json()).title, 'First title');
+    assert.equal(await send('second'), 200);
+    assert.equal((await (await fetch(`${base}/api/chats/every-title`)).json()).title, 'Second title');
+    assert.equal(p.titles.length, 2);
+    assert.match(p.titles[1].messages[1].content, /User request:\nsecond/);
+
+    const renamed = await fetch(`${base}/api/chats/every-title`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'My own name' })
+    });
+    assert.equal(renamed.status, 200);
+    assert.equal(await send('third'), 200);
+    assert.equal((await (await fetch(`${base}/api/chats/every-title`)).json()).title, 'My own name');
+    assert.equal(p.titles.length, 2, 'no title request after a manual rename');
+  } finally {
+    await srv.shutdown();
+    p.close();
+  }
 });
 
 test('pinning keeps a chat at the top of the list without counting as activity', () => {

@@ -9,6 +9,7 @@ import { useChat } from '../../stores/chat.ts';
 import { useSession } from '../../stores/session.ts';
 import { PANEL } from '../../stores/panels.ts';
 import { usePanel } from '../usePanel.ts';
+import { AUTO_TITLE_OPTIONS } from './draft.ts';
 import { useSettingsDraft } from './draft_store.ts';
 import SettingsHead from './SettingsHead.vue';
 import SaveBar from './SaveBar.vue';
@@ -46,9 +47,9 @@ const { isOpen } = usePanel(PANEL.CHAT, {
           <div><label for="askUserTimeoutSeconds">Question timeout (seconds)</label>
             <input id="askUserTimeoutSeconds" v-model="draft.form.askUserTimeoutSeconds" type="number" min="0" max="86400" :disabled="locked('askUserTimeoutSeconds')">
             <small>How long a question from the model waits before it carries on alone. 0 waits until answered. Tool approval is set on the MCP page.{{ session.personal ? ' A role can set its own under People & roles.' : '' }}</small></div>
-          <div v-if="store.admin"><label for="autoTitle">New chat titles</label>
-            <select id="autoTitle" v-model="draft.form.autoTitle" :disabled="locked('autoTitle')"><option value="true">Written by the chat's model</option><option value="false">The first message</option></select>
-            <small>Asked after the first answer, using your request and the answer, so retrieved details can guide it. Costs one short extra request per new chat.</small></div>
+          <div v-if="store.admin"><label for="autoTitle">Chat titles</label>
+            <select id="autoTitle" v-model="draft.form.autoTitle" :disabled="locked('autoTitle')"><option v-for="[value, label] in AUTO_TITLE_OPTIONS" :key="value" :value="value">{{ label }}</option></select>
+            <small>After the first answer uses your request and the answer, so retrieved details can guide it. After every answer refreshes it from the latest exchange; both cost one short extra request. A manual rename is kept.</small></div>
         </div>
       </section>
       <section class="set-group">

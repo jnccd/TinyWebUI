@@ -488,7 +488,12 @@
       "x-change": "editable (UI writes it back here)"
     },
     "autoTitle": {
-      "type": "boolean",
+      "enum": [
+        false,
+        true,
+        "every"
+      ],
+      "description": "false: keep the first message; true: name the chat after its first answer; \"every\": refresh the title after every answer.",
       "x-change": "editable (UI writes it back here)"
     },
     "timezone": {

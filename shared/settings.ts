@@ -7,6 +7,8 @@
  */
 export const CACHE_MODES = Object.freeze(['auto', 'implicit', 'explicit', 'rolling', 'off'] as const);
 export const CACHE_TTLS = Object.freeze(['5m', '1h'] as const);
+/** Chat titles: the first message, after the first answer, or after every answer. */
+export const AUTO_TITLE_MODES = Object.freeze([false, true, 'every'] as const);
 export const REASONING_REPLAYS = Object.freeze(['auto', 'omit', 'reasoning_content', 'reasoning_details'] as const);
 /**
  * How hard a model thinks before it answers, on one scale whatever the
@@ -72,6 +74,7 @@ export type RoleSettingKey = typeof ROLE_SETTINGS[number];
 export const ROLE_MODEL_SETTINGS = Object.freeze(['systemPrompt', 'temperature', 'maxTokens', 'maxToolRounds', 'toolApproval'] as const satisfies readonly RoleSettingKey[]);
 export type RoleModelSettingKey = typeof ROLE_MODEL_SETTINGS[number];
 
+export type AutoTitleMode = typeof AUTO_TITLE_MODES[number];
 export type CacheMode = typeof CACHE_MODES[number];
 export type CacheTtl = typeof CACHE_TTLS[number];
 export type ReasoningReplay = typeof REASONING_REPLAYS[number];

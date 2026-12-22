@@ -395,7 +395,7 @@ const SUPERSEDE_CLEANUP = `
  * database. Stored in SQLite's user_version, so deployments can see where a
  * file stands and run migrations deliberately (`tinywebui migrate`).
  */
-export const SCHEMA_VERSION = 22;
+export const SCHEMA_VERSION = 23;
 
 /**
  * Adds a column if it isn't already there. `CREATE TABLE IF NOT EXISTS` is a
@@ -481,6 +481,9 @@ export function migrate(db: DatabaseSync, { fresh }: { fresh: boolean }): void {
   // catalog), so a pick in one chat, or a new default, never moves another.
   // NULL until its first turn: chats from before this was kept are pinned then.
   ensureColumn(db, 'chats', 'model', 'TEXT');
+  // A title the person set themselves: model-written titles may replace an
+  // automatic one, never this one.
+  ensureColumn(db, 'chats', 'title_manual', 'INTEGER NOT NULL DEFAULT 0');
   // What a chat is for: NULL for an ordinary chat, 'assistant' for the one
   // per person that is their assistant (server/assistant/assistant.ts).
   ensureColumn(db, 'chats', 'kind', 'TEXT');

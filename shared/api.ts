@@ -10,7 +10,7 @@
  * next touched.
  */
 import type { AssistantAvatar, AssistantDef } from './assistant.ts';
-import type { AuthMode, CacheMode, CacheTtl, ReasoningReplay, RoleModelSettingKey, RoleSettingKey, ThinkingChoice, ThinkingLevel, ThinkingSend, ToolApproval } from './settings.ts';
+import type { AuthMode, AutoTitleMode, CacheMode, CacheTtl, ReasoningReplay, RoleModelSettingKey, RoleSettingKey, ThinkingChoice, ThinkingLevel, ThinkingSend, ToolApproval } from './settings.ts';
 
 /* ---------- who is asking: GET /api/auth/me ---------- */
 
@@ -312,7 +312,8 @@ export interface ConfigReply {
   compactionSummaryTokens?: number;
   compactionPadding?: number;
   compactionTargetPercent?: number;
-  autoTitle?: boolean;
+  /** true: after the first answer; 'every': after every answer; false: the first message. */
+  autoTitle?: AutoTitleMode;
   assistantEnabled?: boolean;
   assistantModel?: string;
   assistantPrompt?: string;

@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { PRESETS, resolveModel, findOnnxFile, sha256File, resolveRetrieval, defaultModelsDir } from './retrieval/embedding.ts';
 import { createConfigSource, DEFAULTS, WRITABLE, configProblems, type ConfigOptions, type McpServers } from './config/config.ts';
 import { REASONING_REPLAY, LEGACY_TAGS, THINKING_CHOICES, THINKING_SEND } from './config/models.ts';
-import { AUTH_MODES, CACHE_MODES, CACHE_TTLS, THINKING_LEVELS, THINKING_WORD, TOOL_APPROVALS, hasAccounts } from '../shared/settings.ts';
+import { AUTH_MODES, AUTO_TITLE_MODES, CACHE_MODES, CACHE_TTLS, THINKING_LEVELS, THINKING_WORD, TOOL_APPROVALS, hasAccounts } from '../shared/settings.ts';
 import {
   validateConfig, fingerprint, featuresFor, modelsFor, resolveAccess, keyClass, passwordProblem,
   FEATURES, BUILTIN_ROLES, ROLE_NAME, roleNames, STATUSES, FILE_ONLY, SECRET_KEYS, CUSTOMIZABLE
@@ -530,6 +530,11 @@ export function configSchema() {
     };
   }
   properties.authMode = { enum: [...AUTH_MODES], 'x-change': 'file-only' };
+  properties.autoTitle = {
+    enum: [...AUTO_TITLE_MODES],
+    description: 'false: keep the first message; true: name the chat after its first answer; "every": refresh the title after every answer.',
+    'x-change': 'editable (UI writes it back here)'
+  };
   properties.toolApproval = { enum: TOOL_APPROVALS, 'x-change': 'editable (UI writes it back here)' };
   properties.trustedProxyCidrs = { type: 'array', items: { type: 'string' }, 'x-change': 'file-only' };
   properties.mcpFiles = {

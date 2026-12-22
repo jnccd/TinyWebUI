@@ -227,7 +227,8 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
       // rewound transcript and then attaches, the same path a reload takes,
       // rather than reading a stream through a response it also has to
       // redraw behind.
-      runs.start({ chat: found, tools: toolsFor(auth.features), model, instructions: instructionsFor(auth.user?.id), thinking: thinkingAsked(body), role: auth.role });
+      runs.start({ chat: found, tools: toolsFor(auth.features), model, instructions: instructionsFor(auth.user?.id), thinking: thinkingAsked(body), role: auth.role,
+        titleFrom: config().autoTitle === 'every' ? text : null });
       return json(res, 200, { ok: true, running: true });
     } },
 
@@ -370,8 +371,11 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
         content += attachmentNote(doc);
       }
 
-      // The first exchange names it (autoTitle). Not `content`: the attachment notes say nothing of what it is about.
-      const titleFrom = store.messages.nextSeq(chat.id) === 0 ? String(message) : null;
+      // The first exchange names it (autoTitle); every mode refreshes on each
+      // answer. Not `content`: the attachment notes say nothing of what it is about.
+      const titleMode = config().autoTitle;
+      const firstExchange = store.messages.nextSeq(chat.id) === 0;
+      const titleFrom = titleMode === 'every' || (titleMode !== false && firstExchange) ? String(message) : null;
       store.messages.add(chat.id, { role: 'user', content, ...(imgs.length ? { images: imgs } : {}) });
 
       // The turn is started, not awaited. Closing the tab detaches a

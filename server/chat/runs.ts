@@ -231,10 +231,16 @@ export function createRuns(app: RunsApp) {
      * title is not worth a line in the transcript.
      */
     function nameChat(cfg: Config, request: string, from: string): Promise<void> {
-      const answer = [...store.messages.list(chat.id)]
+      const rows = store.messages.list(chat.id);
+      const answer = [...rows]
         .reverse().find((m) => m.role === 'assistant' && m.content?.trim())?.content ?? '';
+      // Refreshing after every answer should name what the chat is about now,
+      // including a steering message or queued follow-up, not only its opener.
+      const latest = cfg.autoTitle === 'every'
+        ? [...rows].reverse().find((m) => m.role === 'user' && m.content?.trim())?.content ?? request
+        : request;
       return writeTitle({
-        cfg, source: titleSource(request, answer), emit: () => {}, signal: AbortSignal.timeout(60_000),
+        cfg, source: titleSource(latest, answer), emit: () => {}, signal: AbortSignal.timeout(60_000),
         onUsage: (usage) => { if (usage) store.usage.addAuxiliary(chat.id, { kind: AUX_KIND.TITLE, model: cfg.model, usage }); }
       }).then((title) => {
         if (title && store.chats.retitle(chat.id, from, title)) emit({ type: EVENT.CHAT, id: chat.id, title });
@@ -305,7 +311,8 @@ export function createRuns(app: RunsApp) {
         // Now that the answer is in the store, the title can use it. A title
         // still on its way gets a moment to land in this stream; never after a
         // stop, which should end at once. Later, the sidebar's poll picks it up.
-        if (!titling && titleCfg && titleFrom?.trim() && titleCfg.autoTitle !== false) {
+        if (!titling && titleCfg && titleFrom?.trim() && titleCfg.autoTitle !== false
+            && !assistantOf(chat.id) && store.chats.byId(chat.id)?.title_manual !== 1) {
           titling = nameChat(titleCfg, titleFrom, titleAtStart);
         }
         if (titling && !run.ac.signal.aborted) {
@@ -326,7 +333,10 @@ export function createRuns(app: RunsApp) {
           emit({ type: EVENT.NEXT_RUN });
           // The chat's model as it is now: one picked while this turn ran
           // (already checked by its route) is the one the follow-up was sent under.
-          start({ chat, tools, model: store.chats.byId(chat.id)?.model ?? model, lead: next.content, instructions, thinking, role });
+          start({
+            chat, tools, model: store.chats.byId(chat.id)?.model ?? model, lead: next.content, instructions, thinking, role,
+            titleFrom: app.cfg.autoTitle === 'every' ? next.content : null
+          });
         }
         // What an automation's record keeps: the error with what lay under it, as nobody watched it happen.
         const failed = run.events.find((event) => event.type === EVENT.ERROR);

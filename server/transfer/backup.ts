@@ -76,6 +76,8 @@ interface BackupChat {
   assistantId?: string;
   /** The model it runs on (a catalog entry id); absent from older files. */
   model?: string | null;
+  /** The person renamed it, so model-written titles must not replace it; absent from older files. */
+  titleManual?: boolean;
   /** The files and images the model made in it, the bytes as base64; absent from older files. */
   outputs?: BackupOutput[];
   tasks: { title: string; status: TaskStatus; createdAt: number; updatedAt: number; createdSeq: number }[];
@@ -149,6 +151,7 @@ export function chatRecord(store: Store, chat: ChatRow): BackupChat {
     folder: chat.folder || null, tags: (parsed(chat.tags_json) as string[] | null) || [],
     ...(chat.assistant_id ? { assistantId: chat.assistant_id } : {}),
     ...(chat.model ? { model: chat.model } : {}),
+    ...(chat.title_manual ? { titleManual: true } : {}),
     ...(outputs.length ? { outputs } : {}),
     parentId: chat.parent_id, forkSeq: chat.fork_seq, epoch: chat.epoch,
     windowSeq: chat.window_seq, checkpoint: parsed(chat.checkpoint_json), pinnedAt: chat.pinned_at ?? null,
@@ -345,6 +348,7 @@ function readChat(v: unknown, i: number): ReadChat {
     windowSeq: checkpointJson ? windowSeq : -1, checkpointJson,
     pinnedAt: v.pinnedAt == null ? null : time(v.pinnedAt, createdAt), tasks, messages, outputs,
     model: text(v.model, `${where}: model`, 200),
+    titleManual: v.titleManual === true,
     assistantId: typeof v.assistantId === 'string' && CHAT_ID.test(v.assistantId) ? v.assistantId : null
   };
 }

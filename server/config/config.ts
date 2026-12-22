@@ -5,7 +5,7 @@ import { FILE_ONLY, mergeAccess, keyClass, validateConfig, type AccessConfig } f
 import { modelProblems, connectorProblems, labelFor, flattenCatalog, nestCatalog, hasEndpoint, defaultModel, REASONING_REPLAY, type Connector, type ModelEntry } from './models.ts';
 import { logger } from '../log.ts';
 import type { CacheMode, ExtraBody, ReasoningReplay, ThinkingLevel, ThinkingSend } from '../harness/types.ts';
-import { AUTH_MODES, CACHE_MODES, CACHE_TTLS, TOOL_APPROVALS, hasAccounts, type CacheTtl, type ToolApproval } from '../../shared/settings.ts';
+import { AUTH_MODES, AUTO_TITLE_MODES, CACHE_MODES, CACHE_TTLS, TOOL_APPROVALS, hasAccounts, type AutoTitleMode, type CacheTtl, type ToolApproval } from '../../shared/settings.ts';
 import { applySecrets, extractSecrets, mergeSecrets, refProblems, takeSecrets, type Secrets } from './secrets.ts';
 import { serversIdentityProblems, type IdentitySpec } from '../access/mcp_identity.ts';
 import { serveProblems, type ServeSpec } from '../mcp_serve.ts';
@@ -61,7 +61,7 @@ export interface Config {
   compactionSummaryTokens: number;
   compactionPadding: number;
   compactionTargetPercent: number;
-  autoTitle: boolean;
+  autoTitle: AutoTitleMode;
   timezone: string;
   theme: string;
   toolApproval: ToolApproval;
@@ -273,8 +273,8 @@ export const DEFAULTS: Omit<Config, 'access'> = {
   compactionSummaryTokens: 8192,
   compactionPadding: 4096,
   compactionTargetPercent: 33,
-  // Name a new chat with the chat's model from its first message, beside the
-  // first turn. Off: a chat keeps its first message as its title.
+  // Name a chat with the chat's model from its opening exchange. 'every'
+  // refreshes it after every answer; false keeps the first message.
   autoTitle: true,
   // IANA zone the model is told the date in (and uses for automations). Empty
   // means the server's own zone.
@@ -804,6 +804,7 @@ const REMOVED_SETTINGS = new Set([
 ]);
 const ENUMS: Record<string, readonly unknown[]> = {
   authMode: [...AUTH_MODES],
+  autoTitle: [...AUTO_TITLE_MODES],
   cacheTtl: CACHE_TTLS,
   cacheMode: CACHE_MODES,
   reasoningReplay: REASONING_REPLAY,

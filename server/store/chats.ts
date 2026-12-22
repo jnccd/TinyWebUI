@@ -35,6 +35,8 @@ export interface ChatRow {
   pinned_at: number | null;
   /** The model it runs on: a catalog entry id, or a provider id with no catalog; null until its first turn. */
   model: string | null;
+  /** The person renamed it: model-written titles must not replace their choice. */
+  title_manual: number;
 }
 
 export type ChatListing = Pick<ChatRow, 'id' | 'title' | 'updated_at' | 'epoch' | 'boundary_seq' | 'folder' | 'unread_at' | 'parent_id' | 'fork_seq' | 'pinned_at'>;
@@ -67,6 +69,8 @@ export interface RestoredChat {
   assistantId?: string | null;
   /** The model it runs on, as the file had it; modelFor checks it before use. */
   model?: string | null;
+  /** The person had renamed it; model-written titles must not replace it. */
+  titleManual?: boolean;
   /** The files and images the model made in it, under ids the messages already name. */
   outputs?: OutputRecord[];
   tasks: { title: string; status: TaskStatus; createdAt: number; updatedAt: number; createdSeq: number }[];
@@ -193,10 +197,10 @@ export class ChatStore {
     const owner = ownerOf(userId);
     this.db.exec('BEGIN');
     try {
-      this.db.prepare(`INSERT INTO chats (id, title, created_at, updated_at, user_id, folder, tags_json, parent_id, fork_seq, epoch, window_seq, checkpoint_json, pinned_at, kind, assistant_id, model)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(chat.id, chat.title, chat.createdAt, chat.updatedAt, owner, chat.folder, chat.tagsJson,
+      this.db.prepare(`INSERT INTO chats (id, title, created_at, updated_at, user_id, folder, tags_json, parent_id, fork_seq, epoch, window_seq, checkpoint_json, pinned_at, kind, assistant_id, model, title_manual)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(chat.id, chat.title, chat.createdAt, chat.updatedAt, owner, chat.folder, chat.tagsJson,
         chat.parentId, chat.forkSeq, chat.epoch, chat.windowSeq, chat.checkpointJson, chat.pinnedAt, chat.assistantId ? 'assistant' : null, chat.assistantId ?? null,
-        chat.model ?? null);
+        chat.model ?? null, chat.titleManual ? 1 : 0);
       for (const o of chat.outputs ?? []) this.outputs.restore(chat.id, o);
       for (const m of chat.messages) {
         const artifactId = m.artifact ? this.messages.restoreArtifact(chat.id, m.artifact, owner) : null;
@@ -391,19 +395,19 @@ export class ChatStore {
   rename(id: string, title: unknown, userId: Scope): ChatRow | null {
     const clean = String(title ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
     if (!clean || !this.get(id, userId)) return null;
-    this.db.prepare('UPDATE chats SET title = ? WHERE id = ?').run(clean, id);
+    this.db.prepare('UPDATE chats SET title = ?, title_manual = 1 WHERE id = ?').run(clean, id);
     return this.byId(id);
   }
 
   /**
-   * A model-written title for a chat still named after its first message.
+   * A model-written title for a chat whose title is still automatic.
    * Unscoped (the run already holds the chat); `from` is the title it had when
    * the request went out, so a rename made meanwhile is never overwritten.
    */
   retitle(id: string, from: string, title: string): boolean {
     const clean = title.replace(/\s+/g, ' ').trim().slice(0, 120);
     if (!clean) return false;
-    return this.db.prepare('UPDATE chats SET title = ? WHERE id = ? AND title = ?').run(clean, id, from).changes > 0;
+    return this.db.prepare('UPDATE chats SET title = ? WHERE id = ? AND title = ? AND title_manual = 0').run(clean, id, from).changes > 0;
   }
 
   /** Pins or unpins, without counting as activity. Null when the chat is not theirs. */
