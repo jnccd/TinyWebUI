@@ -46,6 +46,7 @@ This is [jnccd/TinyWebUI](https://github.com/jnccd/TinyWebUI), a personal fork o
 - **Usernames for local accounts.** Local accounts can set a username, which appears in the sidebar and people lists instead of their email. Sign-in still uses the email; gateway and OIDC names stay with the provider.
 - **Titles from the model.** Automatic chat titles are requested after the first response, from your request and the answer, so retrieved details can shape the name. An **After every answer** mode refreshes the title from the latest exchange on each answer; a manual rename is kept. Both cost one short extra request.
 - **Skip to answer on llama.cpp.** While a local llama.cpp model is thinking or running tool calls, a Skip to answer button beside Stop ends the thought, skips the remaining tool work, and forces a tools-disabled final answer. It appears only where that endpoint's control route was found.
+- **A transcript that follows without hijacking.** While an answer streams, a reader at the bottom follows it until its first line reaches the top, then stays there so the message can be read from the start. Scrolling up leaves the view untouched, including when the turn ends.
 
 Everything else follows upstream. The upstream documentation below still applies unless noted.
 

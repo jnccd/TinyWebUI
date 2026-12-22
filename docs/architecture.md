@@ -279,6 +279,13 @@ not part of `npm test`; run it before shipping a change to the page.
   inert during that time, so a click aimed at the dial cannot land on the new
   button. Servers imported from one extra MCP file share one group in the Tools
   menu, so a collection does not read as a pile of unrelated servers.
+- **One reading position:** the transcript follows an answer only while the
+  reader is at the bottom. Once the answer's first line reaches the top, with a
+  small gap above it, the scroll stays there so the message can be read from
+  its beginning while the rest arrives. Scrolling up leaves the view untouched,
+  including when the turn ends. The newest turn stays rendered: skipping it
+  with `content-visibility` collapsed the scroll height at the finish and put
+  the reader back at the bottom.
 
 - **One header per panel, and only a header:** the title, sub-page tabs where a
   page has them, a save status and the close ×. The title matches the panel's

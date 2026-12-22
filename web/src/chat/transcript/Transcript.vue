@@ -54,7 +54,11 @@ const dividers = computed(() => {
 
 // A chat switch always lands on the newest message, whatever the chat before
 // it was scrolled to; so does sending, which is a clear "show me the reply".
-watch(() => chat.model, () => nextTick(pin));
+// A same-chat reload after a turn (the seqs syncing) must not pull a reader
+// who had scrolled up back to the bottom.
+watch(() => chat.model, (now, before) => {
+  if (!before || now.chat.id !== before.chat.id || pinned.value) nextTick(pin);
+});
 watch(() => chat.model.items.length, (n, before) => {
   const last = chat.model.items[n - 1];
   if (n > before && last?.kind === 'user') pin();

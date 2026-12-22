@@ -184,6 +184,13 @@ function audit() {
     for (const el of outermost(spill)) out.push(`spills out of ${label(box)}: ${label(el)}`);
   }
 
+  // The newest turn must stay laid out: content-visibility on it would collapse
+  // the scroll height as it finishes and move the reader.
+  const newestTurn = [...document.querySelectorAll('#wrap > .turn')].at(-1);
+  if (newestTurn && !newestTurn.classList.contains('live') && getComputedStyle(newestTurn).contentVisibility === 'auto') {
+    out.push('the newest turn is content-visibility auto');
+  }
+
   for (const row of document.querySelectorAll('thead tr')) {
     const cells = [...row.children].filter(shown);
     for (let i = 1; i < cells.length; i++) {
