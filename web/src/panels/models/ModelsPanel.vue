@@ -7,6 +7,7 @@
  */
 import { computed, ref, watch } from 'vue';
 import { api } from '../../core/api.ts';
+import Icon from '../../ui/Icon.vue';
 import { useChat } from '../../stores/chat.ts';
 import { PANEL } from '../../stores/panels.ts';
 import { usePanel } from '../usePanel.ts';
@@ -31,6 +32,8 @@ const view = ref<View>('home');
 const editing = ref<ConnectorDraft | ModelDraft | null>(null);
 const testMsg = ref('');
 const discovering = ref(false);
+const cardStatus = ref<Record<string, string>>({});
+const cardDiscovering = ref('');
 const content = ref<HTMLElement>();
 
 const title = computed(() => {
@@ -66,7 +69,7 @@ function newModel(connector: string) {
   if (!d) return;
   // Without a default connection a model needs one to be served from: the first there is.
   const cid = connector || (d.defaultEndpoint ? '' : d.connectors[0]?.id.trim() || '');
-  const m = modelDraft(cid ? { connector: cid } : {});
+  const m = modelDraft(cid ? { connector: cid, discovered: false } : { discovered: false });
   d.models.push(m);
   show('model', m);
 }
@@ -108,11 +111,40 @@ async function discoverDefault() {
   discovering.value = true;
   testMsg.value = 'listing models…';
   try {
-    testMsg.value = await discoverInto(draft.value, {
+    const result = await discoverInto(draft.value, {
       connector: '', id: 'default', baseUrl: draft.value.form.baseUrl, apiKey: draft.value.form.apiKey
     });
+    testMsg.value = result.message;
+    if (!result.ok) return;
+    testMsg.value = 'saving…';
+    if (await store.save()) { back(); return; }
+    testMsg.value = result.message;
   } catch (err) { testMsg.value = err.message; }
   finally { discovering.value = false; }
+}
+
+/** Discover from a card: merge the endpoint's list, then save without leaving Models. */
+async function discoverCard(item: ConnectorDraft | null) {
+  if (!draft.value || cardDiscovering.value) return;
+  const key = item ? `connector:${item.id.trim() || item.key}` : 'default';
+  const id = item?.id.trim() || '';
+  if (item && !id) return;
+  cardDiscovering.value = key;
+  cardStatus.value = { ...cardStatus.value, [key]: 'listing models…' };
+  try {
+    const result = await discoverInto(draft.value, item
+      ? { connector: id, id, baseUrl: item.baseUrl, apiKey: item.apiKey }
+      : { connector: '', id: 'default', baseUrl: draft.value.form.baseUrl, apiKey: draft.value.form.apiKey });
+    cardStatus.value = { ...cardStatus.value, [key]: result.message };
+    if (!result.ok) return;
+    cardStatus.value = { ...cardStatus.value, [key]: 'saving…' };
+    await store.save();
+    cardStatus.value = { ...cardStatus.value, [key]: result.message };
+  } catch (err) {
+    cardStatus.value = { ...cardStatus.value, [key]: err.message };
+  } finally {
+    cardDiscovering.value = '';
+  }
 }
 
 const { isOpen } = usePanel(PANEL.MODELS, {
@@ -129,8 +161,9 @@ const { isOpen } = usePanel(PANEL.MODELS, {
     <SettingsHead :title="title" :back="view !== 'home'" @back="back" />
     <div v-if="draft" ref="content" class="settings-content">
       <ModelsHome v-if="view === 'home'" :draft="draft" :catalog-locked="catalogLocked" :model-locked="locked('model')"
+                  :discover-status="cardStatus" :discovering-key="cardDiscovering"
                   @endpoint="show('endpoint')" @connector="show('connector', $event)" @model="show('model', $event)"
-                  @add-model="newModel" @add-connector="newConnector" />
+                  @add-model="newModel" @add-connector="newConnector" @discover="discoverCard" />
 
       <section v-else-if="view === 'endpoint'" class="set-group">
         <header><h3>Connection</h3><p>The OpenAI-compatible API used by every model that does not name a connection.</p></header>
@@ -142,12 +175,12 @@ const { isOpen } = usePanel(PANEL.MODELS, {
             <input id="apiKey" v-model="draft.form.apiKey" type="password" autocomplete="new-password" spellcheck="false" :disabled="locked('apiKey')" :title="why('apiKey')"
                    :placeholder="draft.defaultKey.set ? `set (…${draft.defaultKey.hint}) — blank keeps it` : 'optional'">
             <small>{{ draft.defaultKey.set ? 'Write-only. Blank keeps the current key.' : 'Optional: leave blank for a server that needs none.' }}</small></div>
-          <div class="cfg-actions span-2"><button type="button" :disabled="locked('baseUrl') || discovering" @click="testDefault">Test connection</button><button type="button" :disabled="locked('baseUrl') || discovering" @click="discoverDefault">Discover models</button><span class="head-status">{{ testMsg }}</span></div>
+          <div class="cfg-actions span-2"><button type="button" :disabled="locked('baseUrl') || discovering" @click="testDefault">Test connection</button><button type="button" class="primary with-icon" :disabled="locked('baseUrl') || discovering" @click="discoverDefault">Discover models<Icon name="arrowRight" /></button><span class="head-status">{{ testMsg }}</span></div>
         </div>
       </section>
 
       <ConnectorEditor v-else-if="view === 'connector' && editing" :key="editing.key" :draft="draft" :connector="editing as ConnectorDraft"
-                       :locked="catalogLocked" @remove="removeEditing" @add-model="newModel" />
+                       :locked="catalogLocked" @remove="removeEditing" @add-model="newModel" @done="back" />
       <ModelEditor v-else-if="view === 'model' && editing" :key="editing.key" :draft="draft" :model="editing as ModelDraft"
                    :locked="catalogLocked" @remove="removeEditing" />
     </div>

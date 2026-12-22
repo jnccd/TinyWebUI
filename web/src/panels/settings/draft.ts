@@ -60,7 +60,7 @@ export type ConnectorDraft = {
 };
 export type ModelDraft = {
   key: string, id: string, label: string, description: string, model: string, connector: string,
-  enabled: boolean, images: boolean, tools: boolean,
+  enabled: boolean, discovered?: boolean, images: boolean, tools: boolean,
   /** The served window in tokens; '' when unknown. */
   contextWindow: string,
   overrides: Record<string, string>,
@@ -96,6 +96,7 @@ export function modelDraft(m: Partial<ModelEntryView> = {}): ModelDraft {
   return {
     key: newId(), id: m.id || '', label: m.label || '', description: m.description || '', model: m.model || '', connector: m.connector || '',
     enabled: m.enabled !== false,
+    discovered: m.discovered,
     // On unless switched off. An older entry's tags without `vision` meant
     // images off, and still do (takesImages in config/models.ts).
     images: m.images ?? !(m.tags?.length && !m.tags.includes('vision')),
@@ -197,6 +198,8 @@ function readModel(m: ModelDraft) {
   if (!m.images) out.images = false;
   if (!m.tools) out.tools = false;
   if (!m.enabled) out.enabled = false;
+  if (m.discovered === true) out.discovered = true;
+  else if (m.discovered === false) out.discovered = false;
   for (const spec of OVERRIDES) {
     const raw = text(m.overrides[spec.key]).trim();
     if (raw === '') continue;

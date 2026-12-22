@@ -10,9 +10,11 @@ import Icon from '../../ui/Icon.vue';
 import type { ConnectorDraft, Draft, ModelDraft } from '../settings/draft.ts';
 import ModelLink from './ModelLink.vue';
 
-const props = defineProps<{ draft: Draft, catalogLocked: boolean, modelLocked: boolean }>();
-const emit = defineEmits<{ endpoint: [], connector: [c: ConnectorDraft], model: [m: ModelDraft], addModel: [connectorId: string], addConnector: [] }>();
+const props = defineProps<{ draft: Draft, catalogLocked: boolean, modelLocked: boolean, discoverStatus: Record<string, string>, discoveringKey: string }>();
+const emit = defineEmits<{ endpoint: [], connector: [c: ConnectorDraft], model: [m: ModelDraft], addModel: [connectorId: string], addConnector: [], discover: [c: ConnectorDraft | null] }>();
 
+const DEFAULT_KEY = 'default';
+const cardKey = (c: ConnectorDraft) => `connector:${c.id.trim() || c.key}`;
 const host = (url: string) => { try { return new URL(url).host || url; } catch { return url; } };
 const under = (cid: string) => props.draft.models.filter((m) => (m.connector || '') === cid);
 const ids = computed(() => new Set(props.draft.connectors.map((c) => c.id.trim())));
@@ -40,7 +42,11 @@ const baseUrl = computed(() => (props.draft.form.baseUrl || '').trim());
         <small>No models are listed, so any model id goes. Add one to choose exactly which models people can pick.</small>
       </div>
       <p v-else-if="!under('').length" class="ep-empty">No models yet: add the ones people can pick.</p>
-      <button v-if="!catalogLocked" type="button" class="add-model" @click="emit('addModel', '')">+ Add model</button>
+      <div v-if="!catalogLocked" class="ep-actions">
+        <button type="button" class="primary with-icon" :disabled="Boolean(discoveringKey)" @click="emit('discover', null)">Discover models<Icon name="arrowRight" /></button>
+        <button type="button" @click="emit('addModel', '')">+ Add model</button>
+        <span class="head-status" role="status">{{ discoverStatus[DEFAULT_KEY] }}</span>
+      </div>
     </section>
 
     <section v-for="c in draft.connectors" :key="c.key" class="set-group ep-card">
@@ -53,7 +59,11 @@ const baseUrl = computed(() => (props.draft.form.baseUrl || '').trim());
         <ModelLink v-for="m in under(c.id.trim())" :key="m.key" :model="m" :is-default="isDefault(m)" @open="emit('model', m)" />
       </div>
       <p v-else class="ep-empty">No models yet: add the ones people can pick.</p>
-      <button v-if="!catalogLocked" type="button" class="add-model" @click="emit('addModel', c.id.trim())">+ Add model</button>
+      <div v-if="!catalogLocked" class="ep-actions">
+        <button type="button" class="primary with-icon" :disabled="Boolean(discoveringKey) || !c.id.trim()" @click="emit('discover', c)">Discover models<Icon name="arrowRight" /></button>
+        <button type="button" :disabled="!c.id.trim()" @click="emit('addModel', c.id.trim())">+ Add model</button>
+        <span class="head-status" role="status">{{ discoverStatus[cardKey(c)] }}</span>
+      </div>
     </section>
 
     <section v-if="orphans.length" class="set-group ep-card">

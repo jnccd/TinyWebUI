@@ -62,12 +62,12 @@ export const useSettingsDraft = defineStore('settingsDraft', () => {
   // The clashes the person was already told about: saving again with the same ones overwrites them.
   let acknowledged = '';
 
-  async function save() {
+  async function save(): Promise<boolean> {
     const d = draft.value;
-    if (!d) return;
+    if (!d) return false;
     const opts = () => ({ admin: admin.value, lockedKeys: config.lockedKeys });
     let next;
-    try { next = buildPatch(d, opts()); } catch (err) { saveMsg.value = `Couldn't save: ${err.message}`; return; }
+    try { next = buildPatch(d, opts()); } catch (err) { saveMsg.value = `Couldn't save: ${err.message}`; return false; }
     // The config as it is now, which may have moved since the page opened.
     // The draft is dirty, so this reload leaves it alone (see the watch below).
     try { await config.load(); } catch { /* compare against what we have */ }
@@ -78,18 +78,19 @@ export const useSettingsDraft = defineStore('settingsDraft', () => {
       if (clash && clash !== acknowledged) {
         acknowledged = clash;
         saveMsg.value = `Changed elsewhere since this page opened: ${changed.clashes.map(keyWords).join(', ')}. Save again to replace those with yours, or Discard to see the current values.`;
-        return;
+        return false;
       }
       patch = changed.patch;
     }
     acknowledged = '';
-    try { if (Object.keys(patch).length) await api.post('/api/config', patch); } catch (err) { saveMsg.value = `Couldn't save: ${err.message}`; return; }
+    try { if (Object.keys(patch).length) await api.post('/api/config', patch); } catch (err) { saveMsg.value = `Couldn't save: ${err.message}`; return false; }
     await config.load();
     await session.loadAccess(); // a changed model changes what it can take
     await config.loadTools(); // the per-tool "default" labels follow the global settings
     reset();
     // Stays open: the next section is one click away in the rail.
     saveMsg.value = 'Saved';
+    return true;
   }
 
   /** Leaving the draft pages with edits asks, and on yes goes back to what is saved. */

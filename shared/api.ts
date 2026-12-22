@@ -181,6 +181,8 @@ export interface ModelEntryView {
   description?: string;
   enabled?: boolean;
   connector?: string;
+  /** True when Discover added it; those may be removed when the endpoint stops listing them. */
+  discovered?: boolean;
   images?: boolean;
   tools?: boolean;
   /** Older form of images/tools; still read. */
