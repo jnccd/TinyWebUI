@@ -33,11 +33,12 @@ async function scripted(replies) {
   return { seen, baseUrl: `http://127.0.0.1:${port}/v1`, close: () => srv.close() };
 }
 
-function fakeHub({ idempotent = [], results = {} } = {}) {
+function fakeHub({ idempotent = [], readOnly = [], results = {} } = {}) {
   const calls = [];
   return {
     calls,
     isIdempotent: (name) => idempotent.includes(name),
+    readOnlyLabel: (name) => readOnly.includes(name) ? true : false,
     instructionsBlock: () => '',
     call: async (name, args) => {
       calls.push({ name, args });
@@ -113,9 +114,66 @@ test('three failed results from one tool force a final tools-disabled answer', a
   assert.equal(hub.calls.length, 3, 'the third failure is the last call tried');
   assert.equal(seen.length, 4, 'the next round is the answer, not another tool call');
   assert.equal(seen[3].tool_choice, 'none');
-  assert.ok(events.some((e) => e.type === 'notice' && /failed repeatedly/.test(e.text)));
+  assert.ok(events.some((e) => e.type === 'notice' && /repeating without making progress/.test(e.text)));
   assert.match(rows.filter((r) => r.role === 'tool').at(-1).content, /Repeated failures from "search"/);
   assert.equal(rows.at(-1).content, 'Answer from what was already gathered.');
+});
+
+test('three repeated successful results from one read-only tool force a final answer', async () => {
+  const url = 'https://www.youtube.com/watch?v=6z-ufrGnZ5k';
+  const id = '6z-ufrGnZ5k';
+  const { hub, seen, rows, events } = await drive([
+    { calls: [['search', JSON.stringify({ q: url })]] },
+    { calls: [['search', JSON.stringify({ q: id })]] },
+    { calls: [['search', JSON.stringify({ q: url })]] },
+    { calls: [['search', JSON.stringify({ q: id })]] },
+    { text: 'Answer from what I have.' }
+  ], {
+    hub: fakeHub({ readOnly: ['search'], results: { search: (args) => `Transcript for ${args.q}: the same body.` } }),
+    cfg: { maxToolRounds: 8 }
+  });
+
+  assert.equal(hub.calls.length, 4, 'the fourth identical result is the last call tried');
+  assert.equal(seen.length, 5, 'the next round is the tools-disabled answer');
+  assert.equal(seen[4].tool_choice, 'none');
+  assert.ok(events.some((e) => e.type === 'notice' && /repeating without making progress/.test(e.text)));
+  assert.match(rows.filter((r) => r.role === 'tool').at(-1).content, /No new information from "search" after repeated calls/);
+  assert.equal(rows.at(-1).content, 'Answer from what I have.');
+});
+
+test('a large repeated result is no progress even without a read-only annotation', async () => {
+  const body = 'The same long transcript. '.repeat(80);
+  const { hub, seen, rows } = await drive([
+    { calls: [['search', '{"q":"a"}']] },
+    { calls: [['search', '{"q":"b"}']] },
+    { calls: [['search', '{"q":"c"}']] },
+    { calls: [['search', '{"q":"d"}']] },
+    { text: 'Answer from what I have.' }
+  ], {
+    hub: fakeHub({ results: { search: body } }),
+    cfg: { maxToolRounds: 8 }
+  });
+
+  assert.equal(hub.calls.length, 4);
+  assert.equal(seen[4].tool_choice, 'none');
+  assert.match(rows.filter((r) => r.role === 'tool').at(-1).content, /No new information from "search"/);
+});
+
+test('short repeated statuses from a non-read-only tool are not treated as a no-progress loop', async () => {
+  const { hub, seen, events } = await drive([
+    { calls: [['snapshot', '{}']] },
+    { calls: [['snapshot', '{}']] },
+    { calls: [['snapshot', '{}']] },
+    { calls: [['snapshot', '{}']] },
+    { text: 'done' }
+  ], {
+    hub: fakeHub({ results: { snapshot: 'ok' } }),
+    cfg: { maxToolRounds: 8 }
+  });
+
+  assert.equal(hub.calls.length, 4, 'each snapshot may follow a real state change');
+  assert.ok(!events.some((e) => e.type === 'notice' && /repeating without making progress/.test(e.text)));
+  assert.notEqual(seen.at(-1).tool_choice, 'none');
 });
 
 test('a success clears a tool\'s failure streak', async () => {
@@ -127,7 +185,7 @@ test('a success clears a tool\'s failure streak', async () => {
   ], { hub: fakeHub({ results: { search: (args) => args.q === '3' ? 'found it' : 'Error: no captions found' } }) });
 
   assert.equal(hub.calls.length, 3);
-  assert.ok(!events.some((e) => e.type === 'notice' && /failed repeatedly/.test(e.text)));
+  assert.ok(!events.some((e) => e.type === 'notice' && /repeating without making progress/.test(e.text)));
   assert.notEqual(seen.at(-1).tool_choice, 'none', 'the normal answer after the success was not forced');
 });
 

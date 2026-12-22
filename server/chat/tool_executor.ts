@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { toWire, type Store } from '../store/index.ts';
 import type { NewMessage } from '../store/messages.ts';
 import { approvalFor } from '../config/approval.ts';
@@ -47,11 +48,43 @@ function stableKey(value: unknown): string {
 
 /** Consecutive failed results from one tool before the turn is made to answer. */
 const REPEATED_TOOL_FAILURES = 3;
+/** Consecutive successful results that add no new information before the same cutoff. */
+const REPEATED_TOOL_RESULTS = 3;
+/** A repeated result this large counts even without a read-only annotation; side effects usually return short statuses. */
+const SUBSTANTIAL_RESULT_CHARS = 512;
 
 /** A result that made no progress: an error, a refused duplicate, or a decline. */
 function failedResult(text: string): boolean {
   const trimmed = text.trimStart();
   return /^(?:Error\b|Skipped:)/i.test(trimmed) || trimmed.startsWith('The user declined this call to ');
+}
+
+/**
+ * The same information often comes back with a different spelling of the
+ * request (a YouTube URL vs its video id). Strip the argument strings before
+ * fingerprinting, so two successful calls that only echo their inputs as
+ * different text still look like the same result.
+ */
+function argumentStrings(value: unknown, out: string[] = []): string[] {
+  if (typeof value === 'string') {
+    if (value.length >= 8) out.push(value);
+    return out;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) argumentStrings(item, out);
+  } else if (value && typeof value === 'object') {
+    for (const item of Object.values(value)) argumentStrings(item, out);
+  }
+  return out;
+}
+
+function resultSignature(text: string, args: ToolArgs): string {
+  let normalized = text;
+  for (const value of [...new Set(argumentStrings(args))].sort((a, b) => b.length - a.length)) {
+    normalized = normalized.split(value).join(' ');
+  }
+  normalized = normalized.replace(/\s+/g, ' ').trim();
+  return createHash('sha256').update(normalized).digest('hex');
 }
 
 /**
@@ -84,6 +117,10 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
   // fails. After a short streak the next round is a tools-disabled answer
   // instead of another pointless batch. A success clears that tool's streak.
   const failures = new Map<string, number>();
+  // Read-only/large successful results can loop too: the same transcript or
+  // page comes back under a URL and its bare id, with no new information.
+  const resultsSeen = new Map<string, { seen: Set<string>; streak: number }>();
+  const noProgress = new Set<string>();
   let looped = false;
   // "Always allow" is saved by the server, but this turn's cfg is a snapshot
   // taken before it; remembered here so the next call in the turn doesn't ask.
@@ -264,11 +301,29 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
     // carry the note the model needs on its forced final call.
     for (const p of prepared) {
       const text = String(p.result);
-      if (failedResult(text)) failures.set(p.name, (failures.get(p.name) ?? 0) + 1);
-      else failures.delete(p.name);
+      if (failedResult(text)) {
+        failures.set(p.name, (failures.get(p.name) ?? 0) + 1);
+        const state = resultsSeen.get(p.name);
+        if (state) state.streak = 0;
+        continue;
+      }
+      failures.delete(p.name);
+      const repeatedEligible = hub.readOnlyLabel?.(p.name) === true || Boolean(hub.isIdempotent?.(p.name)) || text.length >= SUBSTANTIAL_RESULT_CHARS;
+      if (!repeatedEligible) continue;
+      const signature = resultSignature(text, p.args);
+      const state = resultsSeen.get(p.name) ?? { seen: new Set<string>(), streak: 0 };
+      if (state.seen.has(signature)) state.streak += 1;
+      else { state.seen.add(signature); state.streak = 0; }
+      resultsSeen.set(p.name, state);
+      if (state.streak >= REPEATED_TOOL_RESULTS) noProgress.add(p.name);
     }
-    if ([...failures.values()].some((n) => n >= REPEATED_TOOL_FAILURES)) looped = true;
-    const stalled = [...failures].filter(([, n]) => n >= REPEATED_TOOL_FAILURES).map(([name]) => `"${name}"`).join(', ');
+    const failedStalled = [...failures].filter(([, n]) => n >= REPEATED_TOOL_FAILURES).map(([name]) => `"${name}"`).join(', ');
+    const repeatedStalled = [...noProgress].map((name) => `"${name}"`).join(', ');
+    if (failedStalled || repeatedStalled) looped = true;
+    const guardNotes = [
+      failedStalled ? `Repeated failures from ${failedStalled}` : '',
+      repeatedStalled ? `No new information from ${repeatedStalled} after repeated calls` : ''
+    ].filter(Boolean);
 
     // Persisted in the order the model made the calls, whatever order they finished in.
     const out: Delivered<StoredToolMessage>[] = [];
@@ -282,8 +337,8 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
       // artifact keeps the raw output; the budget footer is harness chatter.
       const artifactId = store.messages.addArtifact(chatId, { toolName: name, args, content: text });
       const footer = i === calls.length - 1 ? roundFooter(round) : '';
-      const guardNote = looped && i === calls.length - 1 && stalled
-        ? `\n\n[Repeated failures from ${stalled}. Tools are disabled for the next reply:`
+      const guardNote = looped && i === calls.length - 1 && guardNotes.length
+        ? `\n\n[${guardNotes.join('; ')}. Tools are disabled for the next reply:`
           + ' answer from the successful results already gathered.]'
         : '';
       const msg: NewMessage & { content: string } = { role: 'tool', tool_call_id: call.id, content: text + footer + guardNote, artifact_id: artifactId };

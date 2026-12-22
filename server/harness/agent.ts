@@ -68,7 +68,7 @@ export async function runAgentLoop<A extends ChatMessage, M>({ messages, maxRoun
         type: EVENT.NOTICE,
         text: round === maxRounds
           ? `Tool budget spent (${maxRounds} rounds) — answering with what was gathered.`
-          : 'A tool failed repeatedly without progress — answering with what has been gathered.'
+          : 'A tool is repeating without making progress — answering with what has been gathered.'
       });
     }
 
