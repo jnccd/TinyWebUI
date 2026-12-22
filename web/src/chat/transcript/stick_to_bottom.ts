@@ -106,18 +106,12 @@ export function useStickToBottom(scroller: Ref<HTMLElement | undefined>, content
     }
   }
 
-  // A wheel, touch or scrollbar gesture is the reader leaving before the
+  // A wheel, touch or keyboard gesture is the reader leaving before the
   // scroll event can race a content resize. Without these, a resize callback
   // can put the view back at the bottom between the gesture and its event.
+  // A click is not a scroll: clicking the empty margin must not detach follow.
   function onWheel(e: WheelEvent) {
     if (e.deltaY < 0 && canScroll(scroller.value)) {
-      pinned.value = false;
-      readerLeft = true;
-    }
-  }
-  function onPointerDown(e: PointerEvent) {
-    // The scrollbar belongs to the scroller; clicks on messages do not.
-    if (e.target === scroller.value && canScroll(scroller.value)) {
       pinned.value = false;
       readerLeft = true;
     }
@@ -161,7 +155,6 @@ export function useStickToBottom(scroller: Ref<HTMLElement | undefined>, content
     const el = scroller.value;
     el?.addEventListener('scroll', onScroll, { passive: true });
     el?.addEventListener('wheel', onWheel, { passive: true });
-    el?.addEventListener('pointerdown', onPointerDown, { passive: true });
     el?.addEventListener('touchstart', onTouchStart, { passive: true });
     el?.addEventListener('touchmove', onTouchMove, { passive: true });
     el?.addEventListener('touchend', onTouchEnd, { passive: true });
@@ -173,7 +166,6 @@ export function useStickToBottom(scroller: Ref<HTMLElement | undefined>, content
     const el = scroller.value;
     el?.removeEventListener('scroll', onScroll);
     el?.removeEventListener('wheel', onWheel);
-    el?.removeEventListener('pointerdown', onPointerDown);
     el?.removeEventListener('touchstart', onTouchStart);
     el?.removeEventListener('touchmove', onTouchMove);
     el?.removeEventListener('touchend', onTouchEnd);

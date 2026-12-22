@@ -191,6 +191,13 @@ function audit() {
     out.push('the newest turn is content-visibility auto');
   }
 
+  // Jumping back to the bottom is only an offer while the reader is away from it.
+  const jump = document.querySelector('.jump-latest');
+  const log = document.querySelector('#log');
+  if (jump && log && shown(jump) && log.scrollHeight - log.scrollTop - log.clientHeight <= 4) {
+    out.push('the Back to bottom button is showing while the transcript is at the bottom');
+  }
+
   for (const row of document.querySelectorAll('thead tr')) {
     const cells = [...row.children].filter(shown);
     for (let i = 1; i < cells.length; i++) {
@@ -251,6 +258,13 @@ const STATES = [
   { name: 'empty chat, attach menu', run: async (page) => { await page.click('.composer-attach'); return true; } },
   { name: 'empty chat, tools menu', run: async (page) => { await page.click('.composer-tools'); return true; } },
   { name: 'long chat', path: `/?chat=${CHAT_ID}`, run: async () => true },
+  { name: 'long chat, click the empty margin', path: `/?chat=${CHAT_ID}`, run: async (page) => {
+      const box = await page.locator('#log').boundingBox();
+      if (!box) return false;
+      await page.mouse.click(box.x + 4, box.y + box.height / 2);
+      await settle(page);
+      return true;
+    } },
   { name: 'long chat, model menu', path: `/?chat=${CHAT_ID}`, run: async (page) => { await page.click('.composer-model'); return true; } },
   { name: 'long chat, attach menu', path: `/?chat=${CHAT_ID}`, run: async (page) => { await page.click('.composer-attach'); return true; } },
   { name: 'long chat, tools menu', path: `/?chat=${CHAT_ID}`, run: async (page) => { await page.click('.composer-tools'); return true; } },
