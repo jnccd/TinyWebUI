@@ -56,6 +56,18 @@ test('when /models has no window, a single local model asks llama.cpp /props', a
   } finally { await mock.close(); }
 });
 
+test('an empty but valid model list is still a successful listing', async () => {
+  const mock = await start((_req, res) => {
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ data: [] }));
+  });
+  try {
+    const out = await discoverModels(`${mock.url}/v1`);
+    assert.equal(out.supported, true);
+    assert.deepEqual(out.models, []);
+  } finally { await mock.close(); }
+});
+
 test('a rejected key is an answer the page can show, not a throw', async () => {
   const mock = await start((_req, res) => {
     res.statusCode = 401;

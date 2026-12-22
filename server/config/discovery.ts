@@ -133,22 +133,25 @@ export async function discoverModels(baseUrl: string, apiKey = '', { fetch: fetc
       return '';
     }
   })();
-  if (!url) return { supported: false, models: [], error: 'baseUrl must be an http(s) URL' };
+  if (!url) return { supported: false, models: [], error: 'baseUrl must be an http(s) URL', reachable: false };
 
   let listed;
   try {
     listed = await fetchJson(url, apiKey, fetchImpl, timeoutMs);
   } catch (err) {
-    return { supported: false, models: [], error: (err as Error).message };
+    return { supported: false, models: [], error: (err as Error).message, reachable: false };
   }
   if (!listed.ok) {
     return {
       supported: false,
       models: [],
-      error: listed.status === 401 || listed.status === 403 ? `${listed.status}: the endpoint rejected the key` : `${listed.status} from ${url}`
+      error: listed.status === 401 || listed.status === 403 ? `${listed.status}: the endpoint rejected the key` : `${listed.status} from ${url}`,
+      reachable: true,
+      status: listed.status
     };
   }
 
+  const hasList = Array.isArray(listed.body?.data) || Array.isArray(listed.body?.models);
   const rows = Array.isArray(listed.body?.data) ? listed.body.data
     : Array.isArray(listed.body?.models) ? listed.body.models : [];
   const byId = new Map<string, any>();
@@ -191,5 +194,11 @@ export async function discoverModels(baseUrl: string, apiKey = '', { fetch: fetc
     });
   }
 
-  return { supported: models.length > 0, models };
+  return {
+    supported: hasList,
+    models,
+    reachable: true,
+    status: 200,
+    ...(hasList ? {} : { error: 'the endpoint did not return a model list' })
+  };
 }

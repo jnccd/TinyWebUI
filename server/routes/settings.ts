@@ -19,7 +19,7 @@ export const toolList = (hub: McpHub): ToolBrief[] => hub.tools.map((t) => ({
   parameters: t.function.parameters
 }));
 
-export function settingsRoutes({ config, configFor, hub, saveConfig, toolsView }: Pick<RouteDeps, 'config' | 'configFor' | 'hub' | 'saveConfig' | 'toolsView'>): Route[] {
+export function settingsRoutes({ config, configFor, hub, providerHealth, saveConfig, toolsView }: Pick<RouteDeps, 'config' | 'configFor' | 'hub' | 'providerHealth' | 'saveConfig' | 'toolsView'>): Route[] {
   // The provider's model list, cached per endpoint for a few minutes:
   // OpenRouter's list is large and the picker is opened far more often than
   // the catalogue changes.
@@ -112,6 +112,10 @@ export function settingsRoutes({ config, configFor, hub, saveConfig, toolsView }
         return json(res, 200, { ok: false, error: err.message });
       }
     } },
+
+    // The background heartbeat's last state for each configured endpoint. It
+    // is only the free /models check, never a completion.
+    { method: 'GET', path: /^\/api\/connectors\/health$/, feature: FEATURE.SETTINGS, handle: ({ res }) => json(res, 200, providerHealth()) },
 
     // Models hosted by an endpoint, with the context windows they report. The
     // page adds the missing entries to its draft and fills each window; nothing

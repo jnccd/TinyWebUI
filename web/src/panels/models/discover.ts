@@ -9,6 +9,7 @@
  */
 import { api } from '../../core/api.ts';
 import type { DiscoverReply, DiscoveredModel } from '../../../../shared/api.ts';
+import { freshDiscoveryId, looksDiscovered } from '../../../../shared/discovery.ts';
 import { modelDraft, type Draft, type ModelDraft } from '../settings/draft.ts';
 
 export interface DiscoverTarget {
@@ -26,40 +27,6 @@ export interface DiscoverOutcome {
   added: number;
   updated: number;
   removed: number;
-}
-
-/** The id Discover gives a provider model when it first lists it. */
-function generatedId(providerId: string): string {
-  return providerId.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64) || 'model';
-}
-
-/**
- * Whether an entry came from Discover. New entries carry the flag explicitly.
- * Entries from before the flag did not, so those are recognized only when the
- * id looks generated from the provider model id and the label is that same
- * model id. A hand-added entry with a different label, or with the flag false,
- * is never removed automatically.
- */
-function looksDiscovered(m: ModelDraft): boolean {
-  if (m.discovered === true) return true;
-  if (m.discovered === false) return false;
-  const model = (m.model || '').trim();
-  const label = (m.label || '').trim();
-  if (!model || !label || label !== model) return false;
-  const id = (m.id || '').trim();
-  // A simple id equal to the provider id is how a hand-written entry is
-  // usually made. Only an id that differs from the model (the generated form)
-  // is evidence this one came from Discover.
-  if (id === model) return false;
-  const base = generatedId(model);
-  return id === base || (id.startsWith(base) && /^-\d+$/.test(id.slice(base.length)));
-}
-
-function freshId(d: Draft, providerId: string): string {
-  const base = generatedId(providerId);
-  let id = base;
-  for (let n = 2; d.models.some((m) => m.id === id); n++) id = `${base}-${n}`;
-  return id;
 }
 
 /** Merge one endpoint listing into the draft, including pruning stale Discover entries. */
@@ -100,7 +67,7 @@ export function mergeDiscovered(draft: Draft, target: DiscoverTarget, found: Dis
       if (changed) updated++;
       continue;
     }
-    const id = freshId(draft, f.id);
+    const id = freshDiscoveryId(f.id, (candidate) => draft.models.some((m) => m.id === candidate));
     draft.models.push(modelDraft({
       id,
       label: f.label || f.id,

@@ -7,10 +7,15 @@
  */
 import { computed } from 'vue';
 import Icon from '../../ui/Icon.vue';
+import type { ProviderHealth } from '../../../../shared/api.ts';
 import type { ConnectorDraft, Draft, ModelDraft } from '../settings/draft.ts';
 import ModelLink from './ModelLink.vue';
 
-const props = defineProps<{ draft: Draft, catalogLocked: boolean, modelLocked: boolean, discoverStatus: Record<string, string>, discoveringKey: string }>();
+const props = defineProps<{
+  draft: Draft, catalogLocked: boolean, modelLocked: boolean,
+  discoverStatus: Record<string, string>, discoveringKey: string,
+  health: Record<string, ProviderHealth>, healthEnabled: boolean
+}>();
 const emit = defineEmits<{ endpoint: [], connector: [c: ConnectorDraft], model: [m: ModelDraft], addModel: [connectorId: string], addConnector: [], discover: [c: ConnectorDraft | null] }>();
 
 const DEFAULT_KEY = 'default';
@@ -23,13 +28,34 @@ const orphans = computed(() => props.draft.models.filter((m) => m.connector && !
 const empty = computed(() => !props.draft.defaultEndpoint && !props.draft.connectors.length && !orphans.value.length);
 const isDefault = (m: ModelDraft) => Boolean(m.id) && m.id === props.draft.form.model;
 const baseUrl = computed(() => (props.draft.form.baseUrl || '').trim());
+const healthKey = (c: ConnectorDraft) => `connector:${c.id.trim()}`;
+const healthOf = (key: string) => (props.healthEnabled ? props.health[key] : undefined);
+const showHealth = (key: string) => Boolean(healthOf(key));
+const healthClass = (key: string) => {
+  const h = healthOf(key);
+  return h ? `is-${h.state}` : 'is-checking';
+};
+const healthLabel = (key: string) => {
+  const h = healthOf(key);
+  if (!h) return '';
+  return h.state === 'online' ? 'Connected' : h.state === 'offline' ? 'Offline' : 'Checking…';
+};
+const healthTitle = (key: string) => {
+  const h = healthOf(key);
+  if (!h) return '';
+  if (h.error) return h.error;
+  if (h.state === 'online') return h.discoverable === false
+    ? 'The endpoint answered, but its model list is unavailable.'
+    : 'The endpoint answered its model listing.';
+  return h.state === 'checking' ? 'Checking the endpoint\'s model list.' : 'The endpoint did not answer.';
+};
 </script>
 
 <template>
   <div>
     <section v-if="draft.defaultEndpoint" class="set-group ep-card">
       <div class="ep-head">
-        <div><h3>Default connection</h3><p>{{ baseUrl ? host(baseUrl) : 'no URL set' }} · {{ draft.defaultKey.set ? `key …${draft.defaultKey.hint}` : 'no key' }}</p></div>
+        <div><h3>Default connection</h3><p><template v-if="showHealth(DEFAULT_KEY)"><span class="conn-health" :class="healthClass(DEFAULT_KEY)" :title="healthTitle(DEFAULT_KEY)"><span class="conn-dot" aria-hidden="true"></span>{{ healthLabel(DEFAULT_KEY) }}</span> </template>{{ baseUrl ? host(baseUrl) : 'no URL set' }} · {{ draft.defaultKey.set ? `key …${draft.defaultKey.hint}` : 'no key' }}</p></div>
         <button type="button" @click="emit('endpoint')">Edit</button>
       </div>
       <div v-if="under('').length" class="model-list">
@@ -52,7 +78,7 @@ const baseUrl = computed(() => (props.draft.form.baseUrl || '').trim());
     <section v-for="c in draft.connectors" :key="c.key" class="set-group ep-card">
       <div class="ep-head">
         <div><h3>{{ c.label || c.id || 'New connection' }}</h3>
-          <p>{{ c.id ? `${c.id} · ` : '' }}{{ c.baseUrl ? host(c.baseUrl) : 'no URL set' }} · {{ c.apiKey || (c.hasApiKey && !c.clearKey) ? 'key set' : 'no key' }}</p></div>
+          <p><template v-if="showHealth(healthKey(c))"><span class="conn-health" :class="healthClass(healthKey(c))" :title="healthTitle(healthKey(c))"><span class="conn-dot" aria-hidden="true"></span>{{ healthLabel(healthKey(c)) }}</span> </template>{{ c.id ? `${c.id} · ` : '' }}{{ c.baseUrl ? host(c.baseUrl) : 'no URL set' }} · {{ c.apiKey || (c.hasApiKey && !c.clearKey) ? 'key set' : 'no key' }}</p></div>
         <button type="button" @click="emit('connector', c)">Edit</button>
       </div>
       <div v-if="under(c.id.trim()).length" class="model-list">

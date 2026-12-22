@@ -14,7 +14,7 @@ import type { Retrieval } from '../retrieval/retrieval.ts';
 import type { Runs } from '../chat/runs.ts';
 import type { Scheduler } from '../automations/scheduler.ts';
 import type { ToolDef } from '../harness/types.ts';
-import type { ConfigReply, ToolsReply } from '../../shared/api.ts';
+import type { ConfigReply, ProviderHealthReply, ToolsReply } from '../../shared/api.ts';
 
 export interface RouteContext<A extends Auth = Auth> {
   req: IncomingMessage;
@@ -72,5 +72,6 @@ export interface RouteDeps {
   instructionsFor(userId: string | null | undefined): string | null;
   toolsFor(features: Set<string>): ToolDef[];
   toolsView(): ToolsView;
+  providerHealth(): ProviderHealthReply;
   configFor(auth: Auth): ConfigReply;
 }

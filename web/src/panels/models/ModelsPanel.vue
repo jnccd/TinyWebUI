@@ -7,6 +7,7 @@
  */
 import { computed, ref, watch } from 'vue';
 import { api } from '../../core/api.ts';
+import type { ProviderHealthReply } from '../../../../shared/api.ts';
 import Icon from '../../ui/Icon.vue';
 import { useChat } from '../../stores/chat.ts';
 import { PANEL } from '../../stores/panels.ts';
@@ -34,6 +35,9 @@ const testMsg = ref('');
 const discovering = ref(false);
 const cardStatus = ref<Record<string, string>>({});
 const cardDiscovering = ref('');
+const health = ref<ProviderHealthReply>({ enabled: false, intervalMs: 3000, catalogRevision: 0, providers: {} });
+let healthTimer: ReturnType<typeof setTimeout> | undefined;
+let healthOpen = false;
 const content = ref<HTMLElement>();
 
 const title = computed(() => {
@@ -147,10 +151,49 @@ async function discoverCard(item: ConnectorDraft | null) {
   }
 }
 
+function stopHealth() {
+  if (healthTimer) { clearTimeout(healthTimer); healthTimer = undefined; }
+}
+
+function scheduleHealth(ms = 3000) {
+  if (!healthOpen || healthTimer) return;
+  healthTimer = setTimeout(() => {
+    healthTimer = undefined;
+    void refreshHealth();
+  }, ms);
+}
+
+/** The server's background heartbeat result; poll only while this page is open. */
+async function refreshHealth() {
+  stopHealth();
+  try {
+    const out = await api.get<ProviderHealthReply>('/api/connectors/health');
+    if (!healthOpen) return;
+    const catalogMoved = out.enabled && out.catalogRevision !== health.value.catalogRevision;
+    health.value = out;
+    // A background discovery can add or prune models while the page is open.
+    // Reload the draft when nothing is being edited; unsaved edits still win
+    // and the normal Save clash check protects them.
+    if (catalogMoved) void store.open();
+    if (out.enabled) scheduleHealth(out.intervalMs || 3000);
+  } catch {
+    scheduleHealth();
+  }
+}
+
 const { isOpen } = usePanel(PANEL.MODELS, {
   // Each visit starts on the list; edits in progress are kept by the draft, not by the view.
-  onOpen: () => { show('home'); return store.open(); },
-  onClose: ({ swapping }) => { if (!swapping) useChat().focusTick++; },
+  onOpen: () => {
+    show('home');
+    healthOpen = true;
+    void refreshHealth();
+    return store.open();
+  },
+  onClose: ({ swapping }) => {
+    healthOpen = false;
+    stopHealth();
+    if (!swapping) useChat().focusTick++;
+  },
   onEscape: back,
   canClose: store.canClose
 });
@@ -162,6 +205,7 @@ const { isOpen } = usePanel(PANEL.MODELS, {
     <div v-if="draft" ref="content" class="settings-content">
       <ModelsHome v-if="view === 'home'" :draft="draft" :catalog-locked="catalogLocked" :model-locked="locked('model')"
                   :discover-status="cardStatus" :discovering-key="cardDiscovering"
+                  :health="health.providers" :health-enabled="health.enabled"
                   @endpoint="show('endpoint')" @connector="show('connector', $event)" @model="show('model', $event)"
                   @add-model="newModel" @add-connector="newConnector" @discover="discoverCard" />
 
