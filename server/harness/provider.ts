@@ -1,6 +1,7 @@
 /* The provider side of a turn: request shape, prompt caching, retries and the SSE stream. */
 import { EVENT, type RetryInfo } from '../../shared/events.ts';
 import { levelWord } from '../../shared/settings.ts';
+import { chatEndpoints, rememberChatEndpoint } from './chat_endpoints.ts';
 import type {
   CacheDirective, CacheMode, ChatMessage, Chunk, Emit, ProviderConfig, ReasoningReplay, RequestBody, RequestPlan,
   ThinkingLevel, ThinkingSend, WireMessage
@@ -407,6 +408,8 @@ export async function post(cfg: ProviderConfig, plan: RequestPlan, signal: Abort
   disabled: Set<string>, emit: Emit): Promise<Response> {
   let retries = 0;
   let relaxed = false;
+  const endpoints = chatEndpoints(cfg.baseUrl);
+  let endpoint = 0;
 
   const pinned = cfg.extraBody?.provider?.allow_fallbacks === false;
 
@@ -442,7 +445,7 @@ export async function post(cfg: ProviderConfig, plan: RequestPlan, signal: Abort
     const waiting = new AbortController();
     const waitTimer = setTimeout(() => waiting.abort(new StallError(`the model did not answer for ${Math.round(streamStallMs() / 1000)} s`)), streamStallMs());
     try {
-      res = await fetch(`${cfg.baseUrl}/chat/completions`, {
+      res = await fetch(endpoints[endpoint], {
         method: 'POST',
         signal: signal ? AbortSignal.any([signal, waiting.signal]) : waiting.signal,
         // Local runtimes are usually keyless, and the ranking headers are
@@ -472,9 +475,21 @@ export async function post(cfg: ProviderConfig, plan: RequestPlan, signal: Abort
       clearTimeout(waitTimer);
     }
 
-    if (res.ok && res.body) return res;
+    if (res.ok && res.body) {
+      rememberChatEndpoint(cfg.baseUrl, endpoints[endpoint]);
+      return res;
+    }
 
     const text = await res.text();
+
+    // A bare origin may be a llama.cpp server (root chat) or a Strata server
+    // (only /v1 chat); a 404 that is not about the model is the layout signal.
+    // Strata's missing chat route is a plain "not found"; a model it does not
+    // serve names the model, and that answer belongs to the path it arrived on.
+    if (res.status === 404 && endpoint + 1 < endpoints.length && !/model|not loaded|currently serving/i.test(text)) {
+      endpoint++;
+      continue;
+    }
 
     // A context-length refusal also arrives as a 400, often on a request that
     // happens to carry a tool screenshot. Check it before the image and knob
