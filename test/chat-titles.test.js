@@ -1,5 +1,5 @@
-// A new chat is named by its model from the first request and answer, after
-// the answer; a rename made meanwhile wins, and the setting turns it off.
+// A new chat is named by its model from the conversation so far, after the
+// answer; a rename made meanwhile wins, and the setting turns it off.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -61,11 +61,44 @@ test('a reply is cut down to its title', () => {
   assert.ok(cleanTitle('word '.repeat(40)).length <= 80);
 });
 
-test('the title request carries only the opening exchange, no tools and no thinking', async () => {
+test('the title source carries the whole conversation, not just the latest exchange', () => {
+  const source = titleSource([
+    { role: 'user', content: 'Help me plan three days in Paris in May' },
+    { role: 'assistant', content: 'Start with the Louvre, then the Marais.' },
+    { role: 'user', content: 'Add a day for Versailles.' },
+    { role: 'tool', content: 'search result that is not conversation' },
+    { role: 'assistant', content: 'Move the second day to Versailles.' }
+  ]);
+  assert.match(source, /^Conversation so far:/);
+  assert.match(source, /User: Help me plan three days in Paris in May/);
+  assert.match(source, /Assistant: Start with the Louvre, then the Marais\./);
+  assert.match(source, /User: Add a day for Versailles\./);
+  assert.match(source, /Assistant: Move the second day to Versailles\./);
+  assert.doesNotMatch(source, /search result that is not conversation/);
+  assert.ok(source.length <= 6000);
+});
+
+test('a long conversation is shortened per message and keeps every turn', () => {
+  const huge = 'word '.repeat(1000).trim();
+  const source = titleSource([
+    { role: 'user', content: `first ${huge}` },
+    { role: 'assistant', content: `second ${huge}` },
+    { role: 'user', content: `third ${huge}` }
+  ]);
+  assert.ok(source.length <= 6000);
+  assert.match(source, /User: first /);
+  assert.match(source, /Assistant: second /);
+  assert.match(source, /User: third /);
+});
+
+test('the title request carries only the conversation, no tools and no thinking', async () => {
   const p = await provider();
   try {
     const usage = [];
-    const source = titleSource('Help me plan three days in Paris in May', 'Start with the Louvre, then the Marais.');
+    const source = titleSource([
+      { role: 'user', content: 'Help me plan three days in Paris in May' },
+      { role: 'assistant', content: 'Start with the Louvre, then the Marais.' }
+    ]);
     const title = await writeTitle({
       cfg: { baseUrl: p.baseUrl, apiKey: 'k', model: 'm', extraBody: { tools: [{}], tool_choice: 'required' }, thinkingLevel: 'high' },
       source, emit: () => {}, onUsage: (u) => usage.push(u)
@@ -74,8 +107,9 @@ test('the title request carries only the opening exchange, no tools and no think
     const [req] = p.titles;
     assert.equal(req.messages.length, 2);
     assert.equal(req.messages[1].content, source);
-    assert.match(req.messages[1].content, /User request:\nHelp me plan/);
-    assert.match(req.messages[1].content, /Assistant response:\nStart with the Louvre/);
+    assert.match(req.messages[1].content, /^Conversation so far:/);
+    assert.match(req.messages[1].content, /User: Help me plan/);
+    assert.match(req.messages[1].content, /Assistant: Start with the Louvre/);
     assert.equal(req.tools, undefined);
     assert.equal(req.tool_choice, undefined);
     assert.equal(usage.length, 1, 'billed usage is reported');
@@ -92,8 +126,9 @@ test('a new chat is named after the first answer, and the title request sees tha
     const events = await runTurn(store, chat, p, { titleFrom: request });
     assert.deepEqual(p.order, ['turn', 'title'], 'the title is asked only after the answer');
     const source = p.titles[0].messages[1].content;
-    assert.match(source, /User request:\nhttps:\/\/youtu\.be\/example/);
-    assert.match(source, /Assistant response:\nThe video shows bright aurora over a snowy landscape\./);
+    assert.match(source, /^Conversation so far:/);
+    assert.match(source, /User: https:\/\/youtu\.be\/example/);
+    assert.match(source, /Assistant: The video shows bright aurora over a snowy landscape\./);
     assert.equal(store.chats.byId(chat.id).title, 'Aurora footage');
     assert.ok(events.some((e) => e.type === 'chat' && e.title === 'Aurora footage'));
     assert.equal(p.turns.length, 1, 'the turn itself ran as usual');
@@ -140,8 +175,9 @@ test('autoTitle every refreshes the title after each answer and keeps a manual r
     await runTurn(store, chat, p, { titleFrom: 'second', cfg: { autoTitle: 'every' } });
     assert.equal(store.chats.byId(chat.id).title, 'Second title');
     assert.equal(p.titles.length, 2);
-    assert.match(p.titles[1].messages[1].content, /User request:\nsecond/);
-    assert.match(p.titles[1].messages[1].content, /Assistant response:\nAn answer\./);
+    assert.match(p.titles[1].messages[1].content, /User: first/);
+    assert.match(p.titles[1].messages[1].content, /User: second/);
+    assert.match(p.titles[1].messages[1].content, /Assistant: An answer\./);
 
     store.chats.rename(chat.id, 'My own name', null);
     store.messages.add(chat.id, { role: 'user', content: 'third' });
@@ -197,7 +233,8 @@ test('a real server refreshes the title after every message until a manual renam
     assert.equal(await send('second'), 200);
     assert.equal((await (await fetch(`${base}/api/chats/every-title`)).json()).title, 'Second title');
     assert.equal(p.titles.length, 2);
-    assert.match(p.titles[1].messages[1].content, /User request:\nsecond/);
+    assert.match(p.titles[1].messages[1].content, /User: first/);
+    assert.match(p.titles[1].messages[1].content, /User: second/);
 
     const renamed = await fetch(`${base}/api/chats/every-title`, {
       method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'My own name' })

@@ -241,23 +241,17 @@ export function createRuns(app: RunsApp) {
     };
 
     /**
-     * A title from the opening exchange, asked after the first answer so the
-     * answer (and what its tools found) can inform it. It replaces the
-     * stand-in title only if that is still the title (a rename meanwhile
-     * wins), and reaches the page as a chat event. Its notices are dropped: a
-     * title is not worth a line in the transcript.
+     * A title from the conversation so far, asked after the first answer (or
+     * after every answer in the refresh mode), so earlier turns and what the
+     * latest tools found can inform it. It replaces the stand-in title only if
+     * that is still the title (a rename meanwhile wins), and reaches the page
+     * as a chat event. Its notices are dropped: a title is not worth a line in
+     * the transcript.
      */
     function nameChat(cfg: Config, request: string, from: string): Promise<void> {
       const rows = store.messages.list(chat.id);
-      const answer = [...rows]
-        .reverse().find((m) => m.role === 'assistant' && m.content?.trim())?.content ?? '';
-      // Refreshing after every answer should name what the chat is about now,
-      // including a steering message or queued follow-up, not only its opener.
-      const latest = cfg.autoTitle === 'every'
-        ? [...rows].reverse().find((m) => m.role === 'user' && m.content?.trim())?.content ?? request
-        : request;
       return writeTitle({
-        cfg, source: titleSource(latest, answer), emit: () => {}, signal: AbortSignal.timeout(60_000),
+        cfg, source: titleSource(rows, request), emit: () => {}, signal: AbortSignal.timeout(60_000),
         onUsage: (usage) => { if (usage) store.usage.addAuxiliary(chat.id, { kind: AUX_KIND.TITLE, model: cfg.model, usage }); }
       }).then((title) => {
         if (title && store.chats.retitle(chat.id, from, title)) emit({ type: EVENT.CHAT, id: chat.id, title });

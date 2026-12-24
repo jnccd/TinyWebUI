@@ -279,7 +279,7 @@ export const DEFAULTS: Omit<Config, 'access'> = {
   // rather than waiting for the turn to run out of room. 0 keeps the older
   // behaviour: tool output is only stubbed when context pressure requires it.
   toolResultCompactionTokens: 0,
-  // Name a chat with the chat's model from its opening exchange. 'every'
+  // Name a chat with the chat's model from the conversation so far. 'every'
   // refreshes it after every answer; false keeps the first message.
   autoTitle: true,
   // IANA zone the model is told the date in (and uses for automations). Empty
