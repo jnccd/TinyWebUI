@@ -312,6 +312,7 @@ export interface ConfigReply {
   compactionSummaryTokens?: number;
   compactionPadding?: number;
   compactionTargetPercent?: number;
+  toolResultCompactionTokens?: number;
   /** true: after the first answer; 'every': after every answer; false: the first message. */
   autoTitle?: AutoTitleMode;
   assistantEnabled?: boolean;

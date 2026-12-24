@@ -31,7 +31,9 @@ browser ── page (Vue, web/) ──HTTP/SSE──▶ server (Node, server/) �
 2. `chat/llm.ts` builds what the model sees: the stored history, with old turns
    summarised and dropped when free context falls below the summary size plus
    padding (and, between rounds of a long tool-heavy turn, older tool results
-   stubbed until the prompt is at or below the target share of the model's window),
+   stubbed until the prompt is at or below the target share of the model's
+   window, or a single result over the configured tool-result threshold stubbed
+   as it arrives),
    plus the system prompt, the folder's instructions and the person's own. The
    model-facing core in `harness/` runs the loop: it calls the provider, streams
    the reply, and runs tool calls through MCP.

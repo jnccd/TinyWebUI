@@ -125,6 +125,7 @@ export function fromConfig(cfg: ConfigReply): Draft {
     compactionSummaryTokens: str(cfg.compactionSummaryTokens, '8192'),
     compactionPadding: str(cfg.compactionPadding, '4096'),
     compactionTargetPercent: str(cfg.compactionTargetPercent, '33'),
+    toolResultCompactionTokens: str(cfg.toolResultCompactionTokens, '0'),
     cacheMode: str(cfg.cacheMode, 'auto'),
     timezone: str(cfg.timezone),
     baseUrl: str(cfg.baseUrl),
@@ -234,6 +235,7 @@ export function buildPatch(d: Draft, { admin, lockedKeys }: { admin: boolean, lo
     compactionSummaryTokens: Number(f.compactionSummaryTokens) || 8192,
     compactionPadding: Number(f.compactionPadding) || 0,
     compactionTargetPercent: Number(f.compactionTargetPercent) || 33,
+    toolResultCompactionTokens: Math.max(0, Math.round(Number(f.toolResultCompactionTokens) || 0)),
     cacheMode: f.cacheMode,
     // toolApproval is not here: the MCP page saves it as it changes, and a
     // stale copy in the draft would undo that on the next Save.

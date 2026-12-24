@@ -53,11 +53,12 @@ const { isOpen } = usePanel(PANEL.CHAT, {
         </div>
       </section>
       <section class="set-group">
-        <header><h3>Compaction</h3><p>When free context falls below the summary size plus padding, old turns are summarised and removed until the context is at or below the target. Uses the selected model's context window.</p></header>
+        <header><h3>Compaction</h3><p>When free context falls below the summary size plus padding, old turns are summarised and removed until the context is at or below the target. A tool result above the threshold below is compacted as soon as it arrives. Uses the selected model's context window.</p></header>
         <div class="set-grid">
           <div><label for="compactionTargetPercent">Target after compaction (%)</label><input id="compactionTargetPercent" v-model="draft.form.compactionTargetPercent" type="number" min="1" max="99" step="1" :disabled="locked('compactionTargetPercent')"><small>Maximum share of the model's context window to keep, summary included. 33 leaves about two thirds free.</small></div>
           <div><label for="compactionSummaryTokens">Compaction summary size (tokens)</label><input id="compactionSummaryTokens" v-model="draft.form.compactionSummaryTokens" type="number" min="256" step="256" :disabled="locked('compactionSummaryTokens')"><small>Maximum output for the summary; that room is reserved inside the target. A shorter summary leaves extra headroom.</small></div>
           <div><label for="compactionPadding">Compaction padding (tokens)</label><input id="compactionPadding" v-model="draft.form.compactionPadding" type="number" min="0" step="1024" :disabled="locked('compactionPadding')"><small>Free space required beyond the summary size before compaction starts.</small></div>
+          <div><label for="toolResultCompactionTokens">Tool result compaction threshold (tokens)</label><input id="toolResultCompactionTokens" v-model="draft.form.toolResultCompactionTokens" type="number" min="0" step="1024" :disabled="locked('toolResultCompactionTokens')"><small>A single tool result above this estimated size is replaced in the model's context by a compacted head/tail digest; the full result stays in the transcript and in expand_context. 0 waits for context pressure.</small></div>
           <div v-if="store.admin"><label for="expandCharBudget">Expand budget (characters)</label><input id="expandCharBudget" v-model="draft.form.expandCharBudget" type="number" min="0" step="1000" :disabled="locked('expandCharBudget')"><small>What one expand_context call may return.</small></div>
         </div>
       </section>

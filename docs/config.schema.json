@@ -487,6 +487,10 @@
       "type": "number",
       "x-change": "editable (UI writes it back here)"
     },
+    "toolResultCompactionTokens": {
+      "type": "number",
+      "x-change": "editable (UI writes it back here)"
+    },
     "autoTitle": {
       "enum": [
         false,

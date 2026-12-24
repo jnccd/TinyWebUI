@@ -12,6 +12,7 @@ test('the compaction defaults and bounds', () => {
   assert.equal(DEFAULTS.compactionTargetPercent, 33);
   assert.equal(DEFAULTS.compactionSummaryTokens, 8192);
   assert.equal(DEFAULTS.compactionPadding, 4096);
+  assert.equal(DEFAULTS.toolResultCompactionTokens, 0);
   for (const key of ['compactThreshold', 'keepTurns', 'compactMinSaved', 'maxInlineChars', 'maxTurnChars',
     'maxHistoryTokens', 'llmCompaction', 'compactionMaxTokens']) {
     assert.equal(key in DEFAULTS, false, `${key} is gone`);
@@ -19,6 +20,8 @@ test('the compaction defaults and bounds', () => {
   assert.match(configProblems({ ...DEFAULTS, authMode: 'local', compactionTargetPercent: 0 }).join(), /compactionTargetPercent must be/);
   assert.match(configProblems({ ...DEFAULTS, authMode: 'local', compactionSummaryTokens: 10 }).join(), /compactionSummaryTokens must be/);
   assert.match(configProblems({ ...DEFAULTS, authMode: 'local', compactionPadding: -1 }).join(), /compactionPadding must be/);
+  assert.match(configProblems({ ...DEFAULTS, authMode: 'local', toolResultCompactionTokens: -1 }).join(), /toolResultCompactionTokens must be/);
+  assert.match(configProblems({ ...DEFAULTS, authMode: 'local', toolResultCompactionTokens: 1.5 }).join(), /toolResultCompactionTokens must be/);
   assert.deepEqual(configProblems({ ...DEFAULTS, authMode: 'local' }), []);
 });
 

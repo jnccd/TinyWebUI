@@ -39,7 +39,7 @@ export type Hook<C, O> = (ctx: C) => O | undefined | void | Promise<O | undefine
  *   executeToolBatch(calls, { messages, round, lastCall, signal }) -> results
  *     Runs one assistant message's calls. Each result is `{ wire, message }`:
  *     `wire` goes back to the model, `message` is what the caller is handed.
- *     They differ when a result is stubbed for later turns but not this one.
+ *     They differ when a result is stubbed.
  *   onEvent(event)  -- optional; UI events the loop itself raises.
  *   shouldContinue({ round, assistant, results }) -> boolean
  *     Optional; asked after each tool batch, before the next model call. A

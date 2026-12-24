@@ -61,6 +61,8 @@ export interface Config {
   compactionSummaryTokens: number;
   compactionPadding: number;
   compactionTargetPercent: number;
+  /** A single tool result above this estimate is stubbed as it arrives; 0 leaves it to context pressure. */
+  toolResultCompactionTokens: number;
   autoTitle: AutoTitleMode;
   timezone: string;
   theme: string;
@@ -273,6 +275,10 @@ export const DEFAULTS: Omit<Config, 'access'> = {
   compactionSummaryTokens: 8192,
   compactionPadding: 4096,
   compactionTargetPercent: 33,
+  // A long individual tool result can be compacted as soon as it arrives,
+  // rather than waiting for the turn to run out of room. 0 keeps the older
+  // behaviour: tool output is only stubbed when context pressure requires it.
+  toolResultCompactionTokens: 0,
   // Name a chat with the chat's model from its opening exchange. 'every'
   // refreshes it after every answer; false keeps the first message.
   autoTitle: true,
@@ -893,6 +899,10 @@ export function configProblems(raw: Record<string, any>): string[] {
       if (!(Number.isInteger(value) && value >= 1 && value <= 99)) problems.push('compactionTargetPercent must be a whole number from 1 to 99');
       continue;
     }
+    if (key === 'toolResultCompactionTokens') {
+      if (!(Number.isInteger(value) && value >= 0)) problems.push('toolResultCompactionTokens must be a whole number >= 0 (0: off)');
+      continue;
+    }
     if (key === 'sessionTtlDays') {
       // The cookie's Max-Age is whole seconds of this, so a fraction of a day is fine; none or less is not.
       if (!(typeof value === 'number' && value > 0 && value <= 3650)) problems.push('sessionTtlDays must be a number of days above 0 and at most 3650');
@@ -929,7 +939,7 @@ export const WRITABLE = new Set([
   // The deployment's endpoints and catalog: only the sole user or an admin may
   // send these (see SECRET_PATCH_KEYS in policy.js); keys are write-only.
   'baseUrl', 'apiKey', 'models', 'connectors',
-  'compactionSummaryTokens', 'compactionPadding', 'compactionTargetPercent',
+  'compactionSummaryTokens', 'compactionPadding', 'compactionTargetPercent', 'toolResultCompactionTokens',
   'autoTitle', 'expandCharBudget', 'cache', 'reasoningReplay', 'extraBody'
 ]);
 

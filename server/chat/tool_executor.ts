@@ -7,6 +7,8 @@ import { runHooks, type Delivered, type Hook } from '../harness/agent.ts';
 import type { ChatMessage, Emit, ToolCall } from '../harness/types.ts';
 import type { McpHub } from '../mcp.ts';
 import type { AskOutcome, AskRequest, ToolArgs, UserImage } from '../tools/types.ts';
+import { EXPAND_CONTEXT } from '../tools/context_tool.ts';
+import { digest, estimateTokens } from './compact.ts';
 import { EVENT } from '../../shared/events.ts';
 import { declinedResult } from '../../shared/declined.ts';
 
@@ -145,6 +147,9 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
 
   const STOPPED = 'Error: the run was stopped before this call finished.';
   const SKIPPED = 'Skipped: the user asked for the final answer before this call finished.';
+  // A configured per-result threshold stubs a long output as it arrives,
+  // instead of waiting for the whole prompt to reach the compaction trigger.
+  const resultThreshold = Number(cfg.toolResultCompactionTokens) || 0;
 
   /** Approval, as the first beforeToolCall hook. */
   const approval = async ({ name, args, call }: CallContext) => {
@@ -350,6 +355,7 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
 
     // Persisted in the order the model made the calls, whatever order they finished in.
     const out: Delivered<StoredToolMessage>[] = [];
+    const compacted: string[] = [];
     for (const [i, call] of calls.entries()) {
       const { name, args, result, pictures } = prepared[i];
 
@@ -365,12 +371,29 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
           + ' answer from the successful results already gathered.]'
         : '';
       const msg: NewMessage & { content: string } = { role: 'tool', tool_call_id: call.id, content: text + footer + guardNote, artifact_id: artifactId };
+      // expand_context is the way back from a stub; compacting its answer would
+      // just make the model ask again. Everything else is eligible at this
+      // length, whether or not the turn is under context pressure.
+      if (resultThreshold > 0 && name !== EXPAND_CONTEXT
+          && estimateTokens([{ content: text }]) > resultThreshold) {
+        const stub = digest({ id: artifactId, tool_name: name, content: text });
+        if (stub.length < text.length) {
+          msg.stub_text = stub + footer + guardNote;
+          compacted.push(name);
+        }
+      }
 
       store.messages.add(chatId, msg);
       out.push({
         wire: toWire(msg),
         message: msg,
         ...(pictures?.length ? { pictures } : {})
+      });
+    }
+    if (compacted.length) {
+      emit({
+        type: EVENT.NOTICE,
+        text: `Long tool result${compacted.length === 1 ? '' : 's'} compacted for context: ${[...new Set(compacted)].join(', ')}. Use ${EXPAND_CONTEXT} to read the full output.`
       });
     }
     return out;
