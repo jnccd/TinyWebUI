@@ -191,6 +191,12 @@ function audit() {
     out.push('the newest turn is content-visibility auto');
   }
 
+  // A question is plain text; its line breaks must not collapse in the bubble.
+  const questionBody = document.querySelector('.msg.user .body');
+  if (questionBody && getComputedStyle(questionBody).whiteSpace !== 'pre-wrap') {
+    out.push('user message line breaks would collapse');
+  }
+
   // Jumping back to the bottom is only an offer while the reader is away from it.
   const jump = document.querySelector('.jump-latest');
   const log = document.querySelector('#log');

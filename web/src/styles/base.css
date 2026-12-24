@@ -1395,6 +1395,8 @@ button.nav-item:active:not(:disabled) { transform: none; }
 .msg.user .body {
   background: var(--panel); border: 0; border-radius: var(--r-bubble);
   padding: .625rem 1rem; font-weight: 400; overflow-wrap: anywhere;
+  /* A question is plain text, not markdown: keep the line breaks it was sent with. */
+  white-space: pre-wrap;
 }
 .msg-tools { justify-content: flex-end; padding-left: 0; }
 /* The question shrinks to its bubble; with the bubble hidden for editing it
