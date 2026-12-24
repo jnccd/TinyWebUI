@@ -1874,6 +1874,7 @@ img.int-icon { background: none; }
 .int-tabs button.active { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
 .int-tabs button.off { opacity: .6; }
 .int-view { width: min(var(--measure), 100%); margin: 0 auto; }
+.memories-intro { width: min(var(--measure), 100%); margin: 0 auto .9rem; color: var(--muted); font-size: var(--fs-small); line-height: 1.5; }
 .int-card.panel-card, .mcp-content > .sec { width: min(var(--measure), 100%); margin-left: auto; margin-right: auto; }
 .int-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: .6rem; }
 .int-stat { display: flex; flex-direction: column; gap: .15rem; padding: .7rem .8rem; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--raise); }

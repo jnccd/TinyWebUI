@@ -5,7 +5,8 @@ can add a **Manage** page there: tables and stats about what it holds, plus
 buttons that run its own tools. TinySearch and TinyContext use this, and any
 other server can too. Implementing the contract below is enough: TinyWebUI
 finds the page by itself, with no extra setting, adapter or second
-connection.
+connection. A per-person view can also be reached from **Settings → Memories**;
+that page uses the same manifest and the same view.
 
 The page is built from plain data. Your server never sends HTML or script.
 TinyWebUI draws everything with its own components, as text.

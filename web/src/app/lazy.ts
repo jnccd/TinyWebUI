@@ -14,6 +14,7 @@ const LOADERS: Record<PanelName, Loader> = {
   [PANEL.APPEARANCE]: () => import('../panels/appearance/AppearancePanel.vue'),
   [PANEL.AUTOMATIONS]: () => import('../panels/automations/AutomationsPanel.vue'),
   [PANEL.STATISTICS]: () => import('../panels/statistics/StatisticsPanel.vue'),
+  [PANEL.MEMORIES]: () => import('../panels/memories/MemoriesPanel.vue'),
   [PANEL.DATA]: () => import('../panels/data/DataPanel.vue'),
   [PANEL.MODELS]: () => import('../panels/models/ModelsPanel.vue'),
   [PANEL.MODEL_DEFAULTS]: () => import('../panels/settings/ModelDefaultsPanel.vue'),

@@ -63,7 +63,9 @@ place, `server/assistant/assistant.ts`, from its definition:
   Tiny's, `browse`, reads and moves around pages freely and asks before it
   types, chooses or presses keys in one.
 - **What it remembers.** With a memory of its own, per-person MCP servers see it
-  as a separate identity of the same person, so its data stays apart.
+  as a separate identity of the same person, so its data stays apart. The
+  shared memory store is under **Settings → Memories**, which reuses the
+  server's own per-person management view.
 - **How it answers.** After the work, one more request without tools turns a
   report-shaped answer into the short message the person reads. The full
   answer stays stored, folded into the activity.

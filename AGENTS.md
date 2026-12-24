@@ -55,7 +55,7 @@ web/             the page: Vue 3 + TS, built by Vite (vite.config.ts) into dist/
   src/app/       App.vue picks sign-in, waiting room or AppShell.vue, which is the only
                  wiring (it starts the stores, and holds the Files and MCP pages);
                  SettingsDialog.vue holds the settings sections, grouped: You (account,
-                 appearance, automations, usage, data) and Workspace (models, model defaults,
+                 appearance, automations, usage, memories, data) and Workspace (models, model defaults,
                  chat behaviour, people & roles); lazy.ts: every page behind the chat
                  is its own chunk, fetched on first open or once the browser is idle,
                  and mounted only once opened (the panels store's `seen`)
