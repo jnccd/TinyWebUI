@@ -82,7 +82,7 @@ const { isOpen } = usePanel(PANEL.TINY, {
         </section>
 
         <details class="set-group settings-disclosure">
-        <summary><h3>{{ ASSISTANT_NAME }}?s persona</h3></summary>
+        <summary><h3>{{ ASSISTANT_NAME }}'s persona</h3></summary>
           <div class="set-grid">
             <div class="span-2"><label for="assistantPrompt">{{ ASSISTANT_NAME }}'s prompt</label>
               <textarea id="assistantPrompt" v-model="draft.form.assistantPrompt" rows="12" :placeholder="DEFAULT_ASSISTANT_PROMPT"
@@ -118,7 +118,7 @@ const { isOpen } = usePanel(PANEL.TINY, {
           <div class="set-grid">
             <div><label for="assistantCheckIn">Check in at</label>
               <input id="assistantCheckIn" v-model="draft.form.assistantCheckIn" type="time" :disabled="locked('assistantCheckIn')">
-              <small>Applies to new threads, in each person?s time zone. Leave blank to turn it off.</small></div>
+              <small>Applies to new threads, in each person's time zone. Leave blank to turn it off.</small></div>
           </div>
         </details>
       </template>

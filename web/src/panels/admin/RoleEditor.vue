@@ -235,7 +235,7 @@ async function remove() {
     </section>
 
     <section v-if="policy.models.length && allowed.length" class="set-group">
-      <header><h3>Per-model overrides</h3><p>Leave a field blank to use the role?s setting.</p></header>
+      <header><h3>Per-model overrides</h3><p>Leave a field blank to use the role's setting.</p></header>
       <div class="set-grid">
         <div>
           <label :for="fid('pm')">Model</label>
