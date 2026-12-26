@@ -58,7 +58,7 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
   // An assistant with memory of its own: per-person servers see it as this identity, not the person's (McpHub.clientFor).
   persona?: string | null;
   cfg: Config; chatId: string; userId?: string | null; store: Store; hub: McpHub; emit: Emit; unattended: boolean;
-  // The names of the tools this turn offered the model; a bare name resolves only among them (null: all).
+  // The names of the tools this turn offered the model; a call to any other is refused (null: all).
   offered?: string[] | null;
   // A chat's own approval rule, over the deployment's: 'ask' or 'auto' decides, null defers (the assistant's, assistant.ts).
   workspaceAll?: boolean; roleApproval?: string;

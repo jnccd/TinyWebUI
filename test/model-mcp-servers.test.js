@@ -12,14 +12,19 @@ import { configProblems } from '../server/config/config.ts';
 
 // The provider: records every request body, answers "ok".
 const seen = [];
+let callNext = null; // a tool the next reply calls, by name
 const fake = createServer((req, res) => {
   let body = '';
   req.on('data', (d) => { body += d; });
   req.on('end', () => {
     if (req.url.endsWith('/models')) { res.writeHead(404); return res.end(); }
     seen.push(JSON.parse(body));
+    const delta = callNext
+      ? { tool_calls: [{ index: 0, id: 'c1', type: 'function', function: { name: callNext, arguments: '{}' } }] }
+      : { content: 'ok' };
+    callNext = null;
     res.writeHead(200, { 'content-type': 'text/event-stream' });
-    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'ok' } }] })}\n\n`);
+    res.write(`data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`);
     res.end('data: [DONE]\n\n');
   });
 });
@@ -83,6 +88,20 @@ test('an empty list means no MCP servers, but the built-ins remain', async () =>
   const none = await toolsOnTheWire('no-mcp');
   assert.deepEqual(none.filter((n) => n.includes('__')), []);
   assert.deepEqual(builtIns(none), builtIns(all));
+});
+
+test('a scoped model cannot run another server\'s tool by its full name', async () => {
+  const callOn = async (model, name) => {
+    assert.equal((await pick(model)).status, 200, `picked ${model}`);
+    const before = library.calls.length;
+    callNext = name;
+    const stream = await (await fetch(`${base}/api/chat`, { method: 'POST', headers, body: JSON.stringify({ message: 'hi' }) })).text();
+    return { ran: library.calls.length - before, stream };
+  };
+  assert.equal((await callOn('everything', 'library__whoami')).ran, 1, 'offered, so it runs');
+  const meal = await callOn('meal-time', 'library__whoami');
+  assert.equal(meal.ran, 0, 'the library never sees the call');
+  assert.match(meal.stream, /is not available in this turn/);
 });
 
 test('a scoped model is told how to use only its own servers', async () => {

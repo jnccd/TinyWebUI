@@ -842,14 +842,18 @@ export class McpHub {
    * reach a tool the model was not given (one switched off, say), and such
    * a tool cannot make a bare name ambiguous either. A name that is already
    * a tool's flat name (MCP or built-in) is returned as it is, exactly as
-   * call() would route it.
+   * call() would route it, if it was offered: a model can know the full name
+   * of one that was not, from earlier turns another model ran in the chat.
    * Callers resolve before the approval policy, so a bare name is approved --
    * and "always allow" saved -- under the full name, and a name that is no
    * tool is never put to the user.
    */
   resolve(name: string, offered: Iterable<string> | null = null): { name: string } | { error: string } {
-    if (this.locals.has(name) || this.routes.has(name)) return { name };
     const allowed = offered ? new Set(offered) : null;
+    if (this.locals.has(name) || this.routes.has(name)) {
+      return !allowed || allowed.has(name) ? { name }
+        : { error: `Error: the tool "${name}" is not available in this turn, so it was not called.` };
+    }
     const matches = [...this.routes].filter(([flat, route]) => (!allowed || allowed.has(flat))
       && (route.tool === name || flat.endsWith(`${SEP}${name}`))).map(([flat]) => flat);
     if (matches.length === 1) return { name: matches[0] };

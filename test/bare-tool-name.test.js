@@ -79,6 +79,18 @@ test('a bare name only resolves among the tools the model was offered', async ()
   assert.equal(results[0], declinedResult('tinysearch__search'));
 });
 
+test('a full name, MCP or built-in, is refused when the model was not offered it', async () => {
+  const { hub, ran } = fixture(TINYSEARCH);
+  const offered = ['tinysearch__search'];
+  assert.deepEqual(hub.resolve('tinysearch__search', offered), { name: 'tinysearch__search' });
+  assert.match(hub.resolve('expand_context', offered).error, /not available in this turn/);
+  assert.match(hub.resolve('tinysearch__search', []).error, /not available in this turn/, 'a model with no tools runs none');
+  const { results, asked } = await runCalls(hub, ['tinysearch__write_note'], { offered });
+  assert.deepEqual(ran, []);
+  assert.deepEqual(asked, [], 'nobody is asked to approve a call that cannot run');
+  assert.match(results[0], /not available in this turn/);
+});
+
 test('ambiguous bare tool name lists its candidates', async () => {
   const { hub, ran } = fixture({ ...TINYSEARCH, other: { search: true } });
   const { results, asked } = await runCalls(hub, ['search'], { unattended: true });
