@@ -17,7 +17,7 @@ import type { ToolArgs } from '../tools/types.ts';
 import { repairToolHistory } from '../harness/history.ts';
 import { checkpointSource, checkpointSection, summarize } from '../harness/checkpoint.ts';
 import { harnessBlock, budgetFooter } from '../harness/prompt.ts';
-import { isOpenRouter, post, streamChunks, retryDelay, sleep, STREAM_RETRIES, StreamError } from '../harness/provider.ts';
+import { ContextLimitError, isOpenRouter, post, streamChunks, retryDelay, sleep, STREAM_RETRIES, StreamError } from '../harness/provider.ts';
 import { EVENT, GENERATION_PHASE, type RetryInfo } from '../../shared/events.ts';
 import {
   digest, planWindow, windowRows, estimateTokens, estimateToolTokens, compactionBudget, IMAGE_CHARS
@@ -211,17 +211,21 @@ export async function runChat({
    * too large, its older tool results become stubs. The current turn itself is
    * never cut.
    */
-  async function compactBeforeRequest(messages: ChatMessage[], pictures: Picture[] | undefined) {
+  async function compactBeforeRequest(messages: ChatMessage[], pictures: Picture[] | undefined, emergency = false) {
     if (!(window > 0)) return;
     const rows = load();
     const scale = promptScale(rows, cfg.model);
     const pictureTokens = Math.ceil(((pictures?.length ?? 0) * IMAGE_CHARS) / 4);
     const currentFixed = estimateTokens([{ content: cfg.systemPrompt }]) + estimateToolTokens(tools);
+    // An emergency after the provider refused the request is a signal that the
+    // estimate was too low: ignore the normal trigger and aim lower than the
+    // configured target, still reserving the summary.
+    const target = emergency ? Math.min(targetPercent, 20) : targetPercent;
     const budget = compactionBudget({
-      window, summaryTokens, padding, targetPercent, scale,
+      window, summaryTokens, padding, targetPercent: target, scale,
       currentFixed, baseFixed: fixedBase, messageTokens: estimateTokens(messages), pictureTokens
     });
-    if (!budget.triggered) return;
+    if (!emergency && !budget.triggered) return;
 
     const before = rows.length;
     const cut = planWindow(rows, {
@@ -259,21 +263,37 @@ export async function runChat({
   const userId = store.chats.get(chatId, ALL_USERS)?.user_id ?? null;
   const tools_ = toolExecutor({ cfg, chatId, userId, store, hub, offered: tools.map((t) => t.function.name), policy: assistant?.policy ?? null, screenshots: assistant ? assistant.screenshots : true, persona: assistant?.persona ?? null, emit, unattended, approve, askUser, footer: (round) => budgetFooter(round, maxRounds) + openTasksNote(store.chats.listTasks(chatId)), hooks, signal, skipSignal });
   const saved: SavedRound[] = [];
+
+  /** One request, with one emergency compaction if the provider says it is too large. */
+  async function sendTurn(messages: ChatMessage[], lastCall: boolean, pictures: Picture[] | undefined) {
+    await compactBeforeRequest(messages, pictures);
+    const send = () => streamTurn({
+      cfg, entryId, chatId, store, emit, signal, disabled, tools, messages, lastCall, pictures, plain: Boolean(assistant?.plain),
+      attributionContext: { systemParts, owner },
+      onCompletion: (id) => onCompletion?.(id ? { cfg, id } : null),
+      onSaved: (round) => saved.push(round)
+    });
+    try {
+      return await send();
+    } catch (err) {
+      if (!(err instanceof ContextLimitError)) throw err;
+      const before = estimateTokens(messages);
+      // Trust the provider over our estimate: ignore the normal trigger, drop
+      // to at most 20% of the window, then retry the same request once.
+      await compactBeforeRequest(messages, pictures, true);
+      if (estimateTokens(messages) >= before) throw err;
+      emit({ type: EVENT.NOTICE, text: 'The provider refused the request as too large for its context window; compacted the conversation further and retrying once.' });
+      return send();
+    }
+  }
+
   const appended = await runAgentLoop<AssistantMessage, NewMessage>({
     messages: working,
     maxRounds,
     signal,
     runtime: {
       onEvent: emit,
-      streamTurn: async ({ messages, lastCall, pictures }) => {
-        await compactBeforeRequest(messages, pictures);
-        return streamTurn({
-          cfg, entryId, chatId, store, emit, signal, disabled, tools, messages, lastCall, pictures, plain: Boolean(assistant?.plain),
-          attributionContext: { systemParts, owner },
-          onCompletion: (id) => onCompletion?.(id ? { cfg, id } : null),
-          onSaved: (round) => saved.push(round)
-        });
-      },
+      streamTurn: ({ messages, lastCall, pictures }) => sendTurn(messages, lastCall, pictures),
       executeToolBatch: tools_.execute,
       pendingInput: takeInput && (async () => (await takeInput()).map((content) => {
         const msg = { role: 'user' as const, content };
@@ -306,14 +326,8 @@ export async function runChat({
       && needsReply(String(draft.assistant.content ?? ''), saved.some((x) => x.assistant.tool_calls?.length))) {
     const replyBase = repairToolHistory(load().map((r) => toWire(r)));
     emit({ type: EVENT.REPLY });
-    await compactBeforeRequest(replyBase, undefined);
     const replyRequest = [...replyBase, { role: 'user' as const, content: replyInstruction(cfg.progressUpdates === true) }];
-    const reply = await streamTurn({
-      cfg, entryId, chatId, store, emit, signal, disabled, tools, messages: replyRequest, lastCall: true, plain: assistant.plain,
-      attributionContext: { systemParts, owner },
-      onCompletion: (id) => onCompletion?.(id ? { cfg, id } : null),
-      onSaved: (round) => saved.push(round)
-    });
+    const reply = await sendTurn(replyRequest, true, undefined);
     appended.push(reply);
   }
 

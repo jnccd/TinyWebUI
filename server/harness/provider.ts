@@ -361,6 +361,9 @@ export const STREAM_RETRIES = 2;
 
 /** A failure reported inside an otherwise successful stream. */
 export class StreamError extends Error {}
+
+/** The provider refused the request because its prompt/context is too large. */
+export class ContextLimitError extends Error {}
 // How many refusals to take from a pinned provider before trying another one.
 // Waiting out the full backoff first is the wrong trade: a provider that is
 // rate-limited on its shared pool is usually limited for longer than any
@@ -498,7 +501,7 @@ export async function post(cfg: ProviderConfig, plan: RequestPlan, signal: Abort
     const contextProblem = res.status >= 400 && res.status < 500 && !TRANSIENT.has(res.status)
       && /exceed[_ ]context|context[_ ]size|context length|maximum context|max context|context window|n_ctx|too many tokens|prompt is too long|tokens? .*exceed|exceed.*tokens?/i.test(text);
     if (contextProblem) {
-      throw new Error(`The request is too large for the model's context window. Provider said: ${res.status} ${res.statusText}: ${text.slice(0, 500)}`);
+      throw new ContextLimitError(`The request is too large for the model's context window. Provider said: ${res.status} ${res.statusText}: ${text.slice(0, 500)}`);
     }
 
     // A knob this endpoint refuses is not transient; dropping it is the fix.
