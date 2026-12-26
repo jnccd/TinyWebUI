@@ -159,7 +159,9 @@ const text = (v: unknown) => (v == null ? '' : String(v));
 const num = (v: unknown) => (text(v).trim() === '' ? null : Number(v));
 
 function readConnector(c: ConnectorDraft) {
-  const sessions = c.maxConcurrentSessions.trim();
+  // A number input's v-model writes a number back into this draft field even
+  // though the draft starts as a string; accept either.
+  const sessions = String(c.maxConcurrentSessions ?? '').trim();
   return {
     id: c.id.trim(),
     ...(c.label.trim() ? { label: c.label.trim() } : {}),

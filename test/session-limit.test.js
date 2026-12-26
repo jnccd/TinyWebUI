@@ -119,4 +119,10 @@ test('the limits are validated and round-trip through the settings draft', () =>
   const patch = buildPatch(draft, { admin: true, lockedKeys: new Set() });
   assert.equal(patch.maxConcurrentSessions, 3);
   assert.equal(patch.connectors[0].maxConcurrentSessions, 2);
+  // A number input writes a number into these draft fields at runtime.
+  draft.form.maxConcurrentSessions = 4;
+  draft.connectors[0].maxConcurrentSessions = 2;
+  const numeric = buildPatch(draft, { admin: true, lockedKeys: new Set() });
+  assert.equal(numeric.maxConcurrentSessions, 4);
+  assert.equal(numeric.connectors[0].maxConcurrentSessions, 2);
 });
