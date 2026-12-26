@@ -76,7 +76,8 @@ CREATE TABLE IF NOT EXISTS chats (
 -- Assistants: personas a person talks to in a messenger thread of their own
 -- (server/assistant/). user_id is who made it; shared = 1 shows it to everyone
 -- (made by someone who may change the workspace). builtin names a row the app
--- itself keeps ('tiny'), which can be edited but not deleted. def_json is the
+-- itself keeps ('tiny'), which can be edited but not deleted, or one the config
+-- file declares ('config'), which only the file changes. def_json is the
 -- definition (AssistantDef in shared/assistant.ts), checked before it is stored.
 CREATE TABLE IF NOT EXISTS assistants (
   id         TEXT PRIMARY KEY,

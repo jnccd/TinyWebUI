@@ -95,6 +95,29 @@ networks:
     ipam: { config: [{ subnet: 172.30.0.0/24 }] }
 ```
 
+### Themes, assistants and automations
+
+These can be declared too, next to the settings (in `tinywebui.config.json`, or under `config` in the JS file):
+
+```json
+{
+  "themes": [{ "id": "team", "name": "Team", "file": "themes/team.css" }],
+  "theme": "team",
+  "assistants": [
+    { "id": "chef", "name": "Chef", "avatar": { "kind": "emoji", "emoji": "🍳" }, "prompt": "You are a patient cook." }
+  ],
+  "automations": [
+    { "id": "news", "name": "Morning news", "prompt": "Summarise today's tech news.", "cron": "0 8 * * 1-5", "timezone": "Europe/Vienna", "user": "ann@example.com" }
+  ]
+}
+```
+
+- The file owns them. People see and use them, but only the file changes them; what people make themselves in the page is kept apart and never touched. An edit applies on reload, and removing an entry removes the item. Its chats stay.
+- `id` is what ties an entry to its chats, so keep it when renaming something.
+- **Themes** are for everyone. `file` is absolute, or relative to the folder of `tinywebui.config.json` (`/data` in the setup above).
+- **Assistants** are shared with everyone, and take the fields of an exported assistant file.
+- **Automations** each post into a chat of their own. `user`, an email or gateway user id, says whose it is: required with accounts, left out with `authMode: 'local'`. Until that person has an account, it waits.
+
 ## 2. Validate before deploying
 
 ```bash

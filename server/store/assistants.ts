@@ -5,6 +5,9 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { AssistantDef } from '../../shared/assistant.ts';
 import type { ChatStore } from './chats.ts';
 
+/** `builtin` of a row the config file declares and owns (config/declared.ts). */
+export const CONFIG_OWNED = 'config';
+
 export interface AssistantRow {
   id: string;
   /** Who made it (null: no-login install, or the app's own). */
@@ -76,10 +79,10 @@ export class AssistantStore {
       .all(...s.params) as unknown as AssistantRow[]).map(read);
   }
 
-  create(def: AssistantDef, { shared = false, id = randomUUID() }: { shared?: boolean; id?: string }, userId: Scope): Assistant {
+  create(def: AssistantDef, { shared = false, id = randomUUID(), builtin = null }: { shared?: boolean; id?: string; builtin?: string | null }, userId: Scope): Assistant {
     const now = Date.now();
-    this.db.prepare('INSERT INTO assistants (id, user_id, shared, builtin, def_json, created_at, updated_at) VALUES (?, ?, ?, NULL, ?, ?, ?)')
-      .run(id, ownerOf(userId), shared ? 1 : 0, JSON.stringify(def), now, now);
+    this.db.prepare('INSERT INTO assistants (id, user_id, shared, builtin, def_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(id, ownerOf(userId), shared ? 1 : 0, builtin, JSON.stringify(def), now, now);
     return this.byId(id)!;
   }
 
@@ -93,7 +96,7 @@ export class AssistantStore {
   }
 
   /**
-   * Deletes one (never a built-in). Its threads are kept as ordinary chats,
+   * Deletes one (never the app's own). Its threads are kept as ordinary chats,
    * so nobody loses a conversation because the persona went; the check-ins
    * that posted into them go, since they were the assistant's.
    */
@@ -101,7 +104,7 @@ export class AssistantStore {
     this.db.exec('BEGIN');
     try {
       this.chats.releaseThreads(id);
-      const gone = this.db.prepare('DELETE FROM assistants WHERE id = ? AND builtin IS NULL').run(id).changes > 0;
+      const gone = this.db.prepare('DELETE FROM assistants WHERE id = ? AND (builtin IS NULL OR builtin = ?)').run(id, CONFIG_OWNED).changes > 0;
       if (gone) this.db.exec('COMMIT'); else this.db.exec('ROLLBACK');
       return gone;
     } catch (err) { this.db.exec('ROLLBACK'); throw err; }
@@ -110,6 +113,11 @@ export class AssistantStore {
   /** Gives pre-account assistants to the first local administrator, as chats are. */
   claimUnowned(userId: string): void {
     this.db.prepare('UPDATE assistants SET user_id = ? WHERE user_id IS NULL AND builtin IS NULL').run(userId);
+  }
+
+  /** The ones the config file declares. */
+  fromConfig(): Assistant[] {
+    return (this.db.prepare('SELECT * FROM assistants WHERE builtin = ?').all(CONFIG_OWNED) as unknown as AssistantRow[]).map(read);
   }
 
   /** Every assistant, for an admin's or the CLI's view. */

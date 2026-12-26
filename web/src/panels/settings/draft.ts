@@ -63,7 +63,7 @@ export type ModelDraft = {
   enabled: boolean, images: boolean, tools: boolean,
   /** Tokens, as typed; blank reads it from the endpoint. */
   contextWindow: string,
-  /** Carried through a save as it came: the page has no field for it yet, and dropping it would widen the model to every server. */
+  /** The MCP servers it is offered; null for all of them, which is not the same as listing each. */
   mcpServers: string[] | null,
   overrides: Record<string, string>,
   /** values: the word each level is sent as, '' for its own name. */

@@ -16,7 +16,7 @@ import { computed, ref } from 'vue';
 import { api } from '../core/api.ts';
 
 export type ThemeDef = { id: string, name: string, file: string, js?: string };
-export type CustomTheme = { id: string, name: string, shared: boolean };
+export type CustomTheme = { id: string, name: string, shared: boolean, fromConfig: boolean };
 /** GET /api/themes. */
 export type ThemesState = {
   default: string,
@@ -38,7 +38,7 @@ const CHOICE = 'tinywebui.theme';
 // Scenery is a module inside a theme folder, never a path from anywhere else.
 const SCENE_PATH = /^[\w-]+\/[\w.-]+\.js$/;
 // What a remembered theme may load from: the built-ins or an imported theme's CSS.
-const THEME_HREF = /^\/(themes\/[\w-]+\/[\w.-]+\.css|api\/themes\/t-[0-9a-f]{8}\.css)$/;
+const THEME_HREF = /^\/(themes\/[\w-]+\/[\w.-]+\.css|api\/themes\/[a-z0-9][a-z0-9-]{0,63}\.css)$/;
 
 function readLocal(key: string): string | null {
   try { return localStorage.getItem(key); } catch { return null; }

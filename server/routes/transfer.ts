@@ -10,7 +10,7 @@ import { FEATURE } from '../../shared/features.ts';
 import { BackupError, buildBackup, importBackup } from '../transfer/backup.ts';
 import { accessProblems } from '../assistant/definition.ts';
 import { chatMarkdown } from '../transfer/markdown.ts';
-import { builtInIds, THEME_ID } from './themes.ts';
+import { builtInIds, THEME_ID } from '../config/theme_css.ts';
 import { logger } from '../log.ts';
 import type { ServerResponse } from 'node:http';
 import type { SignedIn } from '../access/auth_gate.ts';
@@ -78,7 +78,7 @@ export function transferRoutes({ config, multiUser, retrieval, store, version }:
           instructions: customize.includes('instructions'),
           assistantProblems: (def) => accessProblems(def, { cfg: config(), role: auth.role, canShare: auth.features.has(FEATURE.SETTINGS), shared: false }),
           themeAllowed: account
-            ? (theme) => customize.includes('theme') && (theme === '' || (THEME_ID.test(theme) && (builtInIds().has(theme) || Boolean(store.themes.get(theme, account)))))
+            ? (theme) => customize.includes('theme') && (theme === '' || (THEME_ID.test(theme) && (builtInIds().has(theme) || config().themes.some((t) => t.id === theme) || Boolean(store.themes.get(theme, account)))))
             : null
         });
       } catch (err) {

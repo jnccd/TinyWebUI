@@ -94,8 +94,8 @@ onBeforeUnmount(() => clearInterval(timer));
               <h3>{{ a.name }}</h3>
               <p class="automation-schedule-line" :title="`cron: ${a.cron}`">{{ describeCron(a.cron) }} · {{ a.timezone }}</p>
             </div>
-            <label class="automation-switch" :title="a.enabled ? 'Enabled: click to pause' : 'Paused: click to enable'">
-              <input type="checkbox" :checked="a.enabled" :disabled="busy.has(a.id)" :aria-label="`${a.name} enabled`"
+            <label class="automation-switch" :title="a.fromConfig ? 'Set in the config file' : a.enabled ? 'Enabled: click to pause' : 'Paused: click to enable'">
+              <input type="checkbox" :checked="a.enabled" :disabled="a.fromConfig || busy.has(a.id)" :aria-label="`${a.name} enabled`"
                      @change="setEnabled(a, ($event.target as HTMLInputElement).checked)">
               <span class="switch-track" />
             </label>
@@ -114,7 +114,8 @@ onBeforeUnmount(() => clearInterval(timer));
                :title="expanded.has(a.id) ? 'Click to collapse' : 'Click to show the full instructions'" @click="togglePreview(a.id)">{{ a.prompt }}</p>
             <div class="automation-actions">
               <button type="button" :disabled="busy.has(a.id)" @click="runNow(a)">{{ busy.has(a.id) ? 'Starting…' : 'Run now' }}</button>
-              <button type="button" @click="openForm = a.id">Edit</button>
+              <span v-if="a.fromConfig" class="field-hint">Set in the config file</span>
+              <button v-else type="button" @click="openForm = a.id">Edit</button>
               <span class="grow" />
               <RunHistory :automation-id="a.id" @open-chat="goTo(a.chatId)" />
             </div>

@@ -33,15 +33,15 @@ function automationView(r: unknown): AutomationView {
     id: row.id, userId: row.user_id, chatId: row.chat_id, chatTitle: row.chat_title,
     name: row.name, prompt: row.prompt, cron: row.cron, timezone: row.timezone,
     enabled: Boolean(row.enabled), nextRunAt: row.next_run_at, lastRunAt: row.last_run_at,
-    lastStatus: row.last_status, lastResult: row.last_result, source: row.source,
+    lastStatus: row.last_status, lastResult: row.last_result, source: row.source, fromConfig: row.source === AUTOMATION_SOURCE.CONFIG,
     createdAt: row.created_at, updatedAt: row.updated_at
   };
 }
 
 export type Automation = ReturnType<typeof automationView>;
 
-/** Who made an automation: the person (the page, an import), the model (manage_automation), or an assistant's daily check-in. */
-export const AUTOMATION_SOURCE = Object.freeze({ USER: 'user', MODEL: 'model', ASSISTANT: 'assistant' } as const);
+/** Who made an automation: the person (the page, an import), the model (manage_automation), an assistant's daily check-in, or the config file (config/declared.ts), which alone changes its own. */
+export const AUTOMATION_SOURCE = Object.freeze({ USER: 'user', MODEL: 'model', ASSISTANT: 'assistant', CONFIG: 'config' } as const);
 
 export class AutomationStore {
   db: DatabaseSync;
@@ -72,10 +72,10 @@ export class AutomationStore {
     return row ? automationView(row) : null;
   }
 
-  create(data: { chatId: string; name: string; prompt: string; cron: string; timezone: string; enabled?: boolean; nextRunAt: number | null; source?: string },
+  create(data: { id?: string; chatId: string; name: string; prompt: string; cron: string; timezone: string; enabled?: boolean; nextRunAt: number | null; source?: string },
     userId: Scope): Automation | null {
     scope(userId);
-    const id = randomBytes(12).toString('hex');
+    const id = data.id ?? randomBytes(12).toString('hex');
     const now = Date.now();
     this.db.prepare(`INSERT INTO automations
       (id,user_id,chat_id,name,prompt,cron,timezone,enabled,next_run_at,source,created_at,updated_at)

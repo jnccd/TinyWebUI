@@ -200,6 +200,8 @@ export interface AssistantListing {
   shared: boolean;
   /** The app's own (Tiny): editable, never deleted. */
   builtin: boolean;
+  /** Declared in the config file, which alone changes it. */
+  fromConfig: boolean;
   editable: boolean;
   deletable: boolean;
   /** The model it always answers with, or null for the composer's pick. */
@@ -621,6 +623,8 @@ export interface AutomationView {
   lastStatus: string | null;
   lastResult: string | null;
   source: string;
+  /** Declared in the config file, which alone changes it. */
+  fromConfig: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -703,7 +707,8 @@ export interface DocumentLibraryReply {
   documents: (ChatDocument & { mime: string | null; created_at: number; chatId: string; chatTitle: string })[];
 }
 export interface DocumentUploadReply { document: ChatDocument; chatId: string }
-export interface CustomThemeView { id: string; name: string; shared: boolean }
+/** `fromConfig`: a file the config names, so not one to delete here. */
+export interface CustomThemeView { id: string; name: string; shared: boolean; fromConfig: boolean }
 export interface ThemesReply {
   default: string;
   choice: string | null;

@@ -9,6 +9,7 @@ import type { ConnectorTestReply } from '../../../../shared/api.ts';
 import { computed, ref, watch } from 'vue';
 import { api } from '../../core/api.ts';
 import { useChat } from '../../stores/chat.ts';
+import { useConfig } from '../../stores/config.ts';
 import { PANEL } from '../../stores/panels.ts';
 import { usePanel } from '../usePanel.ts';
 import { connectorDraft, modelDraft, type ConnectorDraft, type ModelDraft } from '../settings/draft.ts';
@@ -104,7 +105,8 @@ async function testDefault() {
 
 const { isOpen } = usePanel(PANEL.MODELS, {
   // Each visit starts on the list; edits in progress are kept by the draft, not by the view.
-  onOpen: () => { show('home'); return store.open(); },
+  // The tools list names the MCP servers a model can be given (ModelEditor).
+  onOpen: () => { show('home'); void useConfig().loadTools(); return store.open(); },
   onClose: ({ swapping }) => { if (!swapping) useChat().focusTick++; },
   onEscape: back,
   canClose: store.canClose

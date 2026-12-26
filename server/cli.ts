@@ -5,7 +5,8 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { dirname, join } from 'node:path';
 import { PRESETS, resolveModel, findOnnxFile, sha256File, resolveRetrieval, defaultModelsDir } from './retrieval/embedding.ts';
-import { createConfigSource, DEFAULTS, WRITABLE, configProblems, type ConfigOptions, type McpServers } from './config/config.ts';
+import { createConfigSource, DEFAULTS, WRITABLE, configProblems, type Config, type ConfigOptions, type ConfigSource, type McpServers } from './config/config.ts';
+import { declaredProblems, themeFileProblems, DECLARED_ID } from './config/declared.ts';
 import { REASONING_REPLAY, LEGACY_TAGS, THINKING_CHOICES, THINKING_SEND } from './config/models.ts';
 import { AUTH_MODES, CACHE_MODES, CACHE_TTLS, THINKING_LEVELS, THINKING_WORD, TOOL_APPROVALS, hasAccounts } from '../shared/settings.ts';
 import {
@@ -19,8 +20,9 @@ import { hiddenToolsProblems } from './mcp_hidden.ts';
 import { hashPassword } from './access/auth.ts';
 import { normalizeEmail } from './access/email.ts';
 import { audit } from './audit.ts';
-import { fromFile, toFile, accessProblems } from './assistant/definition.ts';
-import type { AssistantDef } from '../shared/assistant.ts';
+import { fromFile, toFile, accessProblems, NAME_MAX, DESCRIPTION_MAX, PROMPT_MAX, CHECK_IN_PROMPT_MAX } from './assistant/definition.ts';
+import { CONFIG_OWNED } from './store/assistants.ts';
+import { APPROVAL_PRESETS, ASSISTANT_FILE, AVATAR_COLORS, AVATAR_KINDS, MEMORY_MODES, type AssistantDef } from '../shared/assistant.ts';
 import type { UserRole, UserStatus } from './store/users.ts';
 import type { ReadableStream } from 'node:stream/web';
 
@@ -101,6 +103,10 @@ async function pullPreset(name: string, dest: string) {
   return { model: name, dir: dest, onnx, sha256: await sha256File(onnx!) };
 }
 
+/** The CSS files the config names, checked only once their entries are well formed. */
+const themesOf = (source: ConfigSource, cfg: Config) =>
+  (declaredProblems({ ...cfg }).length || !Array.isArray(cfg.themes) ? [] : themeFileProblems(cfg.themes, source.dataDir()));
+
 function mcpProblems(servers: McpServers) {
   const problems: string[] = [];
   for (const [name, spec] of Object.entries(servers)) {
@@ -130,7 +136,7 @@ const commands: Record<string, Command> = {
     const raw = source.readFile();
     const shadowed = raw.access === undefined ? []
       : validateConfig({ authMode: 'local', access: raw.access }).map((p) => `config.json: ${p}`);
-    const problems = [...configProblems(cfg), ...shadowed, ...(mcpError ? [mcpError] : mcpProblems(servers))];
+    const problems = [...configProblems(cfg), ...themesOf(source, cfg), ...shadowed, ...(mcpError ? [mcpError] : mcpProblems(servers))];
     if (problems.length) {
       for (const p of problems) process.stderr.write(`error: ${p}\n`);
       return 1;
@@ -339,6 +345,7 @@ const commands: Record<string, Command> = {
         const found = target ? store.assistants.byId(target) : null;
         if (!found) { process.stderr.write(`error: no assistant with id "${target ?? ''}" (see assistants list)\n`); return 1; }
         if (sub === 'export') { out(toFile(found.def)); return 0; }
+        if (found.builtin === CONFIG_OWNED) { process.stderr.write(`error: ${found.def.name} is set in the config file; remove it there\n`); return 1; }
         if (found.builtin) { process.stderr.write(`error: ${found.def.name} is built in; set assistantEnabled to false to turn assistants off\n`); return 1; }
         store.assistants.delete(found.id);
         audit('assistant.delete', { by: 'cli', id: found.id, name: found.def.name });
@@ -462,7 +469,7 @@ const commands: Record<string, Command> = {
     });
     await check('config', () => {
       loaded = loadAll(opts);
-      const problems = [...configProblems(loaded.cfg), ...(loaded.mcpError ? [loaded.mcpError] : mcpProblems(loaded.servers))];
+      const problems = [...configProblems(loaded.cfg), ...themesOf(loaded.source, loaded.cfg), ...(loaded.mcpError ? [loaded.mcpError] : mcpProblems(loaded.servers))];
       if (problems.length) throw new Error(problems.join('; '));
       return `fingerprint ${fingerprint(loaded.cfg, loaded.servers)}`;
     });
@@ -624,6 +631,50 @@ export function configSchema() {
       extraBody: { type: 'object', description: 'Merged over the global extraBody.' }
     }
   });
+  const handle = { type: 'string', pattern: DECLARED_ID.source, description: 'Stable handle: keep it when renaming, so its chats stay with it.' };
+  const orDefault = { type: ['boolean', 'null'] };
+  properties.themes = {
+    type: 'array', 'x-change': 'file-only', description: 'Themes for everyone, from CSS files. Start from the template under Settings > Appearance.',
+    items: {
+      type: 'object', additionalProperties: false, required: ['id', 'name', 'file'],
+      properties: { id: { ...handle, description: 'What `theme` names to make it the default.' }, name: { type: 'string', maxLength: 60 }, file: { type: 'string', description: "Relative to this file's folder." } }
+    }
+  };
+  properties.assistants = {
+    type: 'array', 'x-change': 'file-only', description: "Assistants shared with everyone: an exported assistant file's fields, and an id.",
+    items: {
+      type: 'object', additionalProperties: false, required: ['id', 'name'],
+      properties: {
+        id: handle, format: { const: ASSISTANT_FILE }, version: { const: 1 },
+        name: { type: 'string', maxLength: NAME_MAX }, description: { type: 'string', maxLength: DESCRIPTION_MAX }, prompt: { type: 'string', maxLength: PROMPT_MAX },
+        avatar: {
+          type: 'object', additionalProperties: false, required: ['kind'],
+          properties: { kind: { enum: AVATAR_KINDS }, color: { enum: AVATAR_COLORS }, emoji: { type: 'string' }, image: { type: 'string', description: 'A data: URL (png, jpeg or webp).' } }
+        },
+        model: { type: 'string', description: 'A catalog id it always answers with.' },
+        tools: { type: ['array', 'null'], items: { type: 'string' }, description: 'Server names, tool names or built-in tools; null or unset: all.' },
+        approval: { enum: APPROVAL_PRESETS }, memory: { enum: MEMORY_MODES },
+        replyPass: orDefault, noEmDashes: orDefault, screenshots: orDefault,
+        checkIn: {
+          type: ['object', 'null'], additionalProperties: false, required: ['time'],
+          properties: { time: { type: 'string', description: 'HH:MM' }, prompt: { type: 'string', maxLength: CHECK_IN_PROMPT_MAX } }
+        }
+      }
+    }
+  };
+  properties.automations = {
+    type: 'array', 'x-change': 'file-only', description: 'Prompts run on a schedule, each posting into a chat of its own.',
+    items: {
+      type: 'object', additionalProperties: false, required: ['id', 'name', 'prompt', 'cron'],
+      properties: {
+        id: handle, name: { type: 'string', maxLength: 120 }, prompt: { type: 'string', maxLength: 12000 },
+        cron: { type: 'string', description: 'minute hour day-of-month month day-of-week' },
+        timezone: { type: 'string', description: "IANA zone. Unset: the top-level timezone, else the server's." },
+        enabled: { type: 'boolean', description: 'false: paused. Default true.' },
+        user: { type: 'string', description: 'Whose it is, by email or gateway user id. Required with accounts; not used without.' }
+      }
+    }
+  };
   properties.connectors = {
     type: 'array', 'x-change': 'editable (UI writes it back here)',
     description: 'Named endpoints, each with the models it serves. apiKey is a secret: prefer an env var in committed config.',

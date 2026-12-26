@@ -155,10 +155,11 @@ test('mcpServers must be a list of server names', () => {
   assert.equal(at([]), '');
 });
 
-test('saving the Models page keeps a model\'s mcpServers, though it has no field there yet', async () => {
+test('saving the Models page keeps a model\'s mcpServers, an empty list included', async () => {
   const { fromConfig, buildPatch } = await import('../web/src/panels/settings/draft.ts');
-  const draft = fromConfig({ models: [{ id: 'meal-time', mcpServers: ['kitchen'] }, { id: 'everything' }], connectors: [] });
+  const draft = fromConfig({ models: [{ id: 'meal-time', mcpServers: ['kitchen'] }, { id: 'no-mcp', mcpServers: [] }, { id: 'everything' }], connectors: [] });
   const patch = buildPatch(draft, { admin: true, lockedKeys: new Set() });
   assert.deepEqual(patch.models.find((m) => m.id === 'meal-time').mcpServers, ['kitchen']);
+  assert.deepEqual(patch.models.find((m) => m.id === 'no-mcp').mcpServers, [], 'none is not all');
   assert.equal('mcpServers' in patch.models.find((m) => m.id === 'everything'), false, 'unset stays unset');
 });

@@ -91,7 +91,8 @@ export const FILE_ONLY = new Set([
   'logoutUrl', 'dbPath', 'access', 'allowedOrigins', 'allowedHosts', 'frozen', 'autoMigrate', 'retrieval',
   'googleClientId', 'googleClientSecret', 'googleRedirectUri', 'adminEmails',
   'oidcIssuer', 'oidcClientId', 'oidcClientSecret', 'oidcRedirectUri', 'oidcScopes', 'oidcProviderName',
-  'oidcIdClaim', 'oidcEmailClaim', 'oidcNameClaim', 'oidcGroupsClaim', 'oidcRoleGroups', 'oidcAllowedGroups'
+  'oidcIdClaim', 'oidcEmailClaim', 'oidcNameClaim', 'oidcGroupsClaim', 'oidcRoleGroups', 'oidcAllowedGroups',
+  'themes', 'assistants', 'automations'
 ]);
 
 /**

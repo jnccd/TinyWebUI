@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { dirname } from 'node:path';
 
 import { createConfigSource, LockedError, ConfigError, configProblems, redactSecrets, type Config, type ConfigOptions, type ConfigSource, type McpServers } from './config/config.ts';
+import { syncDeclared, themeFileProblems } from './config/declared.ts';
 import { McpHub, missingCommand, type Principal } from './mcp.ts';
 import { serversIdentityProblems, claimValue, LOCAL_PRINCIPAL } from './access/mcp_identity.ts';
 import { isClosed, findEntry, effectiveConfig } from './config/models.ts';
@@ -152,6 +153,7 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
   const source = createConfigSource(sourceOpts);
   const initial = source.load();
   const problems = configProblems(initial);
+  if (!problems.length) problems.push(...themeFileProblems(initial.themes, source.dataDir()));
   if (problems.length) throw new Error(problems.join('\n'));
   if (initial.authMode === 'local' && !LOOPBACK_BINDS.includes(host)) {
     throw new Error("authMode 'local' is limited to loopback; use multiuser or a trusted-header gateway for network access");
@@ -404,6 +406,23 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
         executionMode: 'sequential'
       });
 
+  // The rows the config file declares follow it: at start, on reload, and every
+  // minute, which is when an automation's owner may have got their account, or
+  // its chat been deleted.
+  let waitingFor = '';
+  const followDeclared = () => {
+    const { changed, waiting } = syncDeclared(store, app.cfg);
+    if (waiting.join() !== waitingFor && waiting.length) log.warn(`automations waiting for their user's account: ${waiting.join(', ')}`);
+    waitingFor = waiting.join();
+    if (changed) scheduler.arm();
+  };
+  followDeclared();
+  const declaredTimer = setInterval(() => {
+    if (!app.cfg.automations.length) return;
+    try { followDeclared(); } catch (err) { log.error(`could not apply the config's automations: ${err.message}`); }
+  }, 60_000);
+  declaredTimer.unref();
+
   app.hub = await connectHub(source.loadMcpServers());
   // What mcp.json said when the hub was last (re)built, so a reload can tell
   // a real edit from the echo of the UI's own save.
@@ -525,6 +544,7 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
       return false;
     }
     const problems = configProblems(next);
+    if (!problems.length) problems.push(...themeFileProblems(next.themes, source.dataDir()));
     if (next.authMode !== app.cfg.authMode) problems.push('authMode changes need a restart');
     if (JSON.stringify(next.retrieval) !== JSON.stringify(app.cfg.retrieval)) problems.push('retrieval changes need a restart');
     if (problems.length) {
@@ -539,6 +559,7 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
     app.cfg = next;
     forgetContextWindows();
     if (externalIdentity(next.authMode)) applyAccessPolicy(store, next);
+    followDeclared();
     if (mcpChanged) await app.swapHub(servers);
     scheduler.arm();
     log.info(`reloaded (${reason}): policy ${after}`);
@@ -590,6 +611,7 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
     const closed = new Promise((resolve) => server.close(resolve));
     server.closeIdleConnections();
     scheduler.stop();
+    clearInterval(declaredTimer);
     clearTimeout(reloadTimer);
     for (const w of watchers) w.close();
     process.off('SIGHUP', onHup);

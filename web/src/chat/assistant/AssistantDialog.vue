@@ -179,8 +179,9 @@ onMounted(async () => {
 
 const title = computed(() => (props.id ? (editable.value ? `Edit ${original.value?.name ?? 'assistant'}` : original.value?.name ?? 'Assistant') : 'New assistant'));
 const subtitle = computed(() => (builtin.value ? 'Built in. What you leave at its default follows the workspace\'s assistant settings.'
-  : original.value?.shared ? 'Shared with everyone in this workspace.'
-    : props.id ? 'Yours: only you see it.' : 'A persona to talk to, in a thread of its own.'));
+  : original.value?.fromConfig ? 'Shared with everyone, and set in the config file: change it there.'
+    : original.value?.shared ? 'Shared with everyone in this workspace.'
+      : props.id ? 'Yours: only you see it.' : 'A persona to talk to, in a thread of its own.'));
 
 async function save() {
   error.value = '';

@@ -132,7 +132,7 @@ async function startApp() {
       // The second label is long, so the menu's room is tested too.
       models: [
         { id: 'layout-model', label: 'Layout model', model: 'layout-model', thinking: { choices: ['provider', 'low', 'medium', 'high'] } },
-        { id: 'layout-large', label: 'Layout model with a long name', model: 'layout-large' }
+        { id: 'layout-large', label: 'Layout model with a long name', model: 'layout-large', mcpServers: ['a-server-with-a-name-long-enough-to-need-the-room', 'kitchen'] }
       ],
       autoTitle: false, retrieval: { mode: 'lexical' }
     }
@@ -502,6 +502,25 @@ const STATES = [
     }
   },
   { name: 'drawer', run: async (page, { narrow }) => { if (!narrow) return false; await page.click('#menu'); return true; } },
+  {
+    name: 'model editor',
+    run: async (page, shape) => {
+      await openSettings(page, shape);
+      await page.click('#toggle-models');
+      await page.locator('#settingsDialog').getByText('Layout model with a long name').first().click();
+      const servers = page.locator('section.set-group', { has: page.getByRole('heading', { name: 'MCP servers' }) });
+      await servers.scrollIntoViewIfNeeded();
+      assert.match(await servers.innerText(), /a-server-with-a-name/);
+      // The drawn track once lay over its checkbox and swallowed the click.
+      const lands = await servers.locator('.set-switch').first().evaluate((el) => {
+        el.scrollIntoView({ block: 'center' });
+        const { left, top, width, height } = el.getBoundingClientRect();
+        return document.elementFromPoint(left + width / 2, top + height / 2)?.tagName;
+      });
+      assert.equal(lands, 'INPUT', 'a click on a settings switch reaches its checkbox');
+      return true;
+    }
+  },
   // Every settings section, from the dialog's own rail.
   { name: 'settings', many: true }
 ];

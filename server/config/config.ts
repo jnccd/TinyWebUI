@@ -3,6 +3,7 @@ import { resolve, dirname } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { FILE_ONLY, mergeAccess, keyClass, validateConfig, type AccessConfig } from '../access/policy.ts';
 import { modelProblems, connectorProblems, labelFor, flattenCatalog, nestCatalog, hasEndpoint, defaultModel, REASONING_REPLAY, type Connector, type ModelEntry } from './models.ts';
+import { declaredProblems, type DeclaredAssistant, type DeclaredAutomation, type DeclaredTheme } from './declared.ts';
 import { logger } from '../log.ts';
 import type { CacheMode, ExtraBody, ReasoningReplay, ThinkingLevel, ThinkingSend } from '../harness/types.ts';
 import { AUTH_MODES, CACHE_MODES, CACHE_TTLS, TOOL_APPROVALS, hasAccounts, type CacheTtl, type ToolApproval } from '../../shared/settings.ts';
@@ -70,6 +71,9 @@ export interface Config {
   compactionMaxTokens: number;
   timezone: string;
   theme: string;
+  themes: DeclaredTheme[];
+  assistants: DeclaredAssistant[];
+  automations: DeclaredAutomation[];
   toolApproval: ToolApproval;
   confirmTools: string[];
   autoApproveTools: string[];
@@ -317,8 +321,19 @@ export const DEFAULTS: Omit<Config, 'access'> = {
   timezone: '',
   // The theme everyone sees unless their role may pick their own
   // (access.customize 'theme'): '' for the plain look, a built-in's id from
-  // web/public/themes/manifest.json, or the id of a theme imported for everyone.
+  // web/public/themes/manifest.json, or the id of a theme imported for everyone
+  // or declared in `themes`.
   theme: '',
+  // Declared here rather than made in the page (see config/declared.ts): the
+  // file owns them, so the page shows them and cannot change them.
+  //   themes       [{ id, name, file }]: a CSS file beside this one, for everyone
+  //   assistants   [{ id, name, prompt, ... }]: an assistant file's fields, shared
+  //   automations  [{ id, name, prompt, cron, timezone?, enabled?, user? }]:
+  //                each posts into a chat of its own; `user` (an email or a
+  //                gateway user id) says whose it is, once there are accounts
+  themes: [],
+  assistants: [],
+  automations: [],
   // Which tool calls wait for the user (see server/config/approval.js).
   //   'writes'  ask before any call not declared read-only (default)
   //   'all'     ask before every call
@@ -856,7 +871,7 @@ export function configProblems(raw: Record<string, any>): string[] {
       : got === want;
     if (!ok) problems.push(`${key} must be ${want === 'null' ? 'a number or null' : `a${want === 'array' || want === 'object' ? 'n' : ''} ${want}`} (got ${got})`);
   }
-  return [...problems, ...connectorProblems(cfg), ...modelProblems(cfg), ...validateConfig(cfg), ...refProblems(cfg)];
+  return [...problems, ...connectorProblems(cfg), ...modelProblems(cfg), ...declaredProblems(cfg), ...validateConfig(cfg), ...refProblems(cfg)];
 }
 
 // Only the knobs the UI is allowed to change. Secrets stay server-side.
@@ -893,7 +908,8 @@ export function redactSecrets(patch: Record<string, any>): Record<string, any> {
 }
 
 export function publicConfig(cfg: Config) {
-  const { apiKey, authPassword, sessionSecret, googleClientSecret, connectors, ...rest } = cfg;
+  // Declared items reach the page through their own routes, each to who may see it: a prompt here would reach everyone.
+  const { apiKey, authPassword, sessionSecret, googleClientSecret, connectors, themes: _t, assistants: _a, automations: _m, ...rest } = cfg;
   return {
     ...rest,
     connectors: (Array.isArray(connectors) ? connectors : []).map(({ apiKey: key, ...c }) => ({ ...c, hasApiKey: Boolean(key), keyHint: keyHint(key) })),

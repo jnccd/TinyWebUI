@@ -42,7 +42,7 @@ const deletable = computed(() => {
   if (!s.value) return null;
   const id = fromValue(canChoose.value ? pickValue.value : defaultValue.value);
   const t = s.value.custom.find((x) => x.id === id);
-  return t && (!t.shared || s.value.canShare) ? t : null;
+  return t && !t.fromConfig && (!t.shared || s.value.canShare) ? t : null;
 });
 
 function say(text: string, good = false) {

@@ -104,6 +104,9 @@ export async function manageAutomation(args: ToolArgs, { store, chatId, triggerA
     return JSON.stringify(row);
   }
   if (!args?.id) throw new Error('id is required');
+  if ((action === 'delete' || action === 'update') && store.automations.get(args.id, userId)?.fromConfig) {
+    return 'Error: this automation is set in the config file, so it can only be changed there. Tell the user.';
+  }
   if (action === 'delete') return store.automations.delete(args.id, userId)
     ? `Deleted automation ${args.id}.` : 'Error: no such automation';
   if (action === 'trigger') {

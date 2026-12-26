@@ -14,6 +14,7 @@ function newChatTitleOf(body: Record<string, any>): string | false | undefined {
   return title && title.length <= 120 ? title : false;
 }
 
+const FROM_CONFIG = { error: 'this automation is set in the config file: change it there' };
 const BAD_TITLE = { error: 'the new chat needs a name (at most 120 characters)' };
 
 export function automationRoutes({ scheduler, store }: Pick<RouteDeps, 'scheduler' | 'store'>): Route[] {
@@ -56,6 +57,7 @@ export function automationRoutes({ scheduler, store }: Pick<RouteDeps, 'schedule
     { method: 'PATCH', path: /^\/api\/automations\/([\w.-]+)$/, feature: F, handle: async ({ req, res, auth, params: [id] }) => {
       const existing = store.automations.get(id, auth.userId);
       if (!existing) return json(res, 404, { error: 'no such automation' });
+      if (existing.fromConfig) return json(res, 409, FROM_CONFIG);
       const body = await readJson(req);
       // Raw from the body until each field is checked below.
       const patch: Record<string, any> = {};
@@ -89,6 +91,7 @@ export function automationRoutes({ scheduler, store }: Pick<RouteDeps, 'schedule
     } },
 
     { method: 'DELETE', path: /^\/api\/automations\/([\w.-]+)$/, feature: F, handle: ({ res, auth, params: [id] }) => {
+      if (store.automations.get(id, auth.userId)?.fromConfig) return json(res, 409, FROM_CONFIG);
       if (!store.automations.delete(id, auth.userId)) return json(res, 404, { error: 'no such automation' });
       scheduler.arm();
       return json(res, 200, { ok: true });

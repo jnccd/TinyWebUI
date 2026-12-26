@@ -173,7 +173,7 @@ export function buildBackup(store: Store, chats: ChatRow[], { userId, app, parts
   if (parts?.automations) {
     // Only the ones whose chat is in the file: an automation posts into its chat and means nothing without it.
     const ids = new Set(chats.map((c) => c.id));
-    backup.automations = store.automations.list(userId).filter((a) => ids.has(a.chatId))
+    backup.automations = store.automations.list(userId).filter((a) => ids.has(a.chatId) && !a.fromConfig) // the config file's come from the file
       .map((a) => ({ chatId: a.chatId, name: a.name, prompt: a.prompt, cron: a.cron, timezone: a.timezone, enabled: a.enabled }));
   }
   if (parts?.preferences) backup.preferences = parts.preferences;

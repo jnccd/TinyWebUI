@@ -48,7 +48,7 @@ complete uninstall.
 
 - **The default for everyone** is `theme` in `tinywebui.config.json`: `''`
   for the plain look, a built-in's id, or an imported theme shared with
-  everyone. An admin sets it under Appearance.
+  everyone or declared in the config. An admin sets it under Appearance.
 - **A person's own pick** is allowed for roles that list `theme` in
   `customize` (`access.customize` sets the default for roles that don't say).
   Their pick is kept on their account. With sign-in off, there is one person,
@@ -63,7 +63,15 @@ everyone, which can then be the default. Imported themes live in the database
 (`server/store/themes.ts`), not here, and are served from
 `/api/themes/<id>.css`.
 
-They are CSS only, with no scenery module, and the server refuses `@import`,
+A deployment can also declare them in `tinywebui.config.json`, so no one has
+to upload anything. The file is read as it is served, so an edit shows on the
+next load:
+
+```json
+{ "themes": [{ "id": "dusk", "name": "Dusk", "file": "themes/dusk.css" }], "theme": "dusk" }
+```
+
+Both kinds are CSS only, with no scenery module, and the server refuses `@import`,
 any `url()` but `data:`, and files over 64 KB. Every rule sits under
 `:root[data-theme="custom"]`, the attribute the page sets while an imported
 theme is on.
