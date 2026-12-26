@@ -18,7 +18,7 @@ import { repairToolHistory } from '../harness/history.ts';
 import { checkpointSource, checkpointSection, summarize } from '../harness/checkpoint.ts';
 import { harnessBlock, budgetFooter } from '../harness/prompt.ts';
 import { isOpenRouter, post, streamChunks, retryDelay, sleep, STREAM_RETRIES, StreamError } from '../harness/provider.ts';
-import { EVENT, type RetryInfo } from '../../shared/events.ts';
+import { EVENT, GENERATION_PHASE, type RetryInfo } from '../../shared/events.ts';
 import {
   digest, planWindow, windowRows, estimateTokens, estimateToolTokens, compactionBudget, IMAGE_CHARS
 } from './compact.ts';
@@ -445,8 +445,31 @@ async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled,
     onCompletion?.(null);
     startedAt = 0; firstTokenAt = 0; finishedAt = 0; serverTimings = null;
     const dashes = plain ? emDashFilter() : null;
+    let rateTimer: NodeJS.Timeout | undefined;
+    let generatedChars = 0;
+    const stopRate = () => {
+      if (rateTimer) { clearInterval(rateTimer); rateTimer = undefined; }
+    };
+    const startRate = () => {
+      if (rateTimer || !firstTokenAt) return;
+      rateTimer = setInterval(() => {
+        if (!firstTokenAt) return;
+        const seconds = (Date.now() - firstTokenAt) / 1000;
+        if (seconds <= 0) return;
+        emit({
+          type: EVENT.PHASE, phase: GENERATION_PHASE.DRAFTING,
+          tps: Math.ceil(generatedChars / 4) / seconds
+        });
+      }, 250);
+      rateTimer.unref?.();
+    };
+    // OpenAI-compatible streams do not publish a prefill/generation state. The
+    // client can still tell when the request is out, when headers came back,
+    // and when the first generated token arrived; that is the phase sequence.
+    emit({ type: EVENT.PHASE, phase: GENERATION_PHASE.CONNECTING });
     // post() has already spent its own retries on anything before the stream.
     const res = await request();
+    emit({ type: EVENT.PHASE, phase: GENERATION_PHASE.READING });
     try {
       for await (const chunk of streamChunks(res)) {
         if (chunk.id && !completionId) {
@@ -468,19 +491,28 @@ async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled,
         // Reasoning is spelled differently per provider: `reasoning` on OpenRouter,
         // `reasoning_content` on DeepSeek/Qwen. Both are plain text deltas.
         const think = delta.reasoning ?? delta.reasoning_content;
-        if (!firstTokenAt && (think || delta.content || delta.tool_calls?.length || delta.reasoning_details?.length)) firstTokenAt = Date.now();
+        const structured = delta.reasoning_details || [];
+        if (!firstTokenAt && (think || delta.content || delta.tool_calls?.length || structured.length)) {
+          firstTokenAt = Date.now();
+          emit({ type: EVENT.PHASE, phase: GENERATION_PHASE.DRAFTING });
+          startRate();
+        }
         if (think) {
+          generatedChars += think.length;
           reasoning += think;
           emit({ type: EVENT.REASONING, delta: think, ...(cfg.reasoningControl && completionId ? { skip: true } : {}) });
+        } else {
+          for (const d of structured) generatedChars += (d.text?.length ?? 0) + (d.summary?.length ?? 0);
         }
         // Structured form, which has to be echoed back verbatim or providers reject
         // the follow-up request that carries tool results.
-        for (const d of delta.reasoning_details || []) {
+        for (const d of structured) {
           const slot = (reasoningDetails[d.index ?? reasoningDetails.length] ||= { ...d, text: '' });
           if (d.text) slot.text += d.text;
           if (d.summary) slot.summary = (slot.summary || '') + d.summary;
         }
         if (delta.content) {
+          generatedChars += delta.content.length;
           content += delta.content;
           const shown = dashes ? dashes.push(delta.content) : delta.content;
           if (shown) emit({ type: EVENT.TEXT, delta: shown });
@@ -488,16 +520,24 @@ async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled,
         for (const tc of delta.tool_calls || []) {
           const slot = (toolCalls[tc.index] ||= { id: '', type: 'function', function: { name: '', arguments: '' } });
           if (tc.id) slot.id = tc.id;
-          if (tc.function?.name) slot.function.name += tc.function.name;
-          if (tc.function?.arguments) slot.function.arguments += tc.function.arguments;
+          if (tc.function?.name) {
+            generatedChars += tc.function.name.length;
+            slot.function.name += tc.function.name;
+          }
+          if (tc.function?.arguments) {
+            generatedChars += tc.function.arguments.length;
+            slot.function.arguments += tc.function.arguments;
+          }
         }
       }
+      stopRate();
       const rest = dashes?.flush();
       if (rest) emit({ type: EVENT.TEXT, delta: rest });
       finishedAt = Date.now();
       if (!firstTokenAt) firstTokenAt = finishedAt;
       break;
     } catch (err) {
+      stopRate();
       if (signal?.aborted) throw err;
       if (content || attempt >= STREAM_RETRIES) {
         throw new Error(`The model's reply broke off part-way (${err.message}).`

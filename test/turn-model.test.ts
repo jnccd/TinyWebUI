@@ -4,9 +4,9 @@
 // timings aside.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { EVENT } from '../shared/events.ts';
+import { EVENT, GENERATION_PHASE } from '../shared/events.ts';
 import {
-  createModel, applyEvent, replay, finishTurn, beginTurn, statusOf, canSkipToAnswer, tally, questionSeqs, adoptSeqs,
+  createModel, applyEvent, replay, finishTurn, beginTurn, statusOf, canSkipToAnswer, tally, questionSeqs, adoptSeqs, PHASE_TEXT,
   type Model, type StreamEvent, type StoredMessage
 } from '../web/src/model/turn_model.ts';
 
@@ -267,14 +267,46 @@ test('the model answering after a retry clears the retry line', () => {
   assert.notEqual(m.cur?.status, 'Reconnecting…');
 });
 
-test('a provider slot wait reads Initializing, then Thinking once it has access', () => {
+test('a model request reports its inferred phase and live drafting rate', () => {
+  const m = createModel();
+  beginTurn(m);
+  applyEvent(m, { type: EVENT.PHASE, phase: GENERATION_PHASE.CONNECTING });
+  assert.equal(m.cur?.phase, 'connecting');
+  assert.equal(PHASE_TEXT.connecting, 'Waiting for connection…');
+  assert.equal(m.cur?.liveTps, null);
+  applyEvent(m, { type: EVENT.PHASE, phase: GENERATION_PHASE.READING });
+  assert.equal(m.cur?.phase, 'reading');
+  assert.equal(PHASE_TEXT.reading, 'Reading…');
+  applyEvent(m, { type: EVENT.PHASE, phase: GENERATION_PHASE.DRAFTING, tps: 83.6 });
+  assert.equal(m.cur?.phase, 'drafting');
+  assert.equal(PHASE_TEXT.drafting, 'Drafting…');
+  assert.equal(m.cur?.liveTps, 83.6);
+  applyEvent(m, { type: EVENT.TOOL_CALL, id: 'c1', name: 'search', args: {} });
+  assert.equal(m.cur?.phase, null);
+  assert.equal(m.cur?.liveTps, null);
+  finishTurn(m);
+});
+
+test('a retry is cleared once the model request is reading or drafting', () => {
+  const m = createModel();
+  beginTurn(m);
+  applyEvent(m, { type: EVENT.NOTICE, text: 'Network error', retry: { attempt: 1, of: 4 } });
+  assert.equal(m.cur?.status, 'Reconnecting…');
+  applyEvent(m, { type: EVENT.PHASE, phase: GENERATION_PHASE.CONNECTING });
+  assert.ok(m.cur?.retrying, 'connecting again is still trying');
+  applyEvent(m, { type: EVENT.PHASE, phase: GENERATION_PHASE.READING });
+  assert.equal(m.cur?.retrying, null);
+  assert.equal(m.cur?.phase, 'reading');
+});
+
+test('a provider slot wait reads Initializing, then waits for the connection', () => {
   const m = createModel();
   beginTurn(m);
   applyEvent(m, { type: EVENT.NOTICE, waiting: true, text: 'Waiting for a free session on Strata.' });
   assert.equal(m.cur?.status, 'Initializing…');
   assert.equal(m.cur?.notices.length, 1);
   applyEvent(m, { type: EVENT.NOTICE, waiting: false, text: '' });
-  assert.equal(m.cur?.status, 'Thinking…');
+  assert.equal(m.cur?.status, 'Waiting for connection…');
   assert.equal(m.cur?.notices.length, 1, 'the release does not add an empty notice');
 });
 

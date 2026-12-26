@@ -10,6 +10,7 @@ export const EVENT = Object.freeze({
   USER: 'user',                     // a user message the run added (queued follow-up, steering)
   QUEUE: 'queue',                   // what is waiting to be sent into this chat
   NEXT_RUN: 'next_run',             // a queued follow-up is starting as a new run
+  PHASE: 'phase',                   // the model request's current phase; tps is the live estimated rate
   REASONING: 'reasoning',           // a chunk of the model's thinking; skip: true when it can be ended
   TEXT: 'text',                     // a chunk of the model's answer
   REPLY: 'reply',                   // the assistant's message to the person starts; what came before was its work
@@ -30,6 +31,20 @@ export const EVENT = Object.freeze({
 } as const);
 
 export type EventType = typeof EVENT[keyof typeof EVENT];
+
+/**
+ * The phases a model request passes through, as far as a standard streaming
+ * API lets a client see. Connecting is until response headers; Reading is the
+ * wait before the first generated token (the server is prefilling); Drafting
+ * is while tokens are arriving. There is no standard prefill/generation state
+ * in an OpenAI-compatible stream, so these are inferred.
+ */
+export const GENERATION_PHASE = Object.freeze({
+  CONNECTING: 'connecting',
+  READING: 'reading',
+  DRAFTING: 'drafting'
+} as const);
+export type GenerationPhase = typeof GENERATION_PHASE[keyof typeof GENERATION_PHASE];
 
 /**
  * On a NOTICE that says a request is being tried again: which try this is.

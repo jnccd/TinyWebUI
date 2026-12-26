@@ -12,7 +12,7 @@
  * folded behind a row once there is an answer. What needs the person -- an
  * approval, a question -- is pending, and never hidden.
  */
-import { EVENT, type EventType, type ErrorKind, type RetryInfo } from '../../../shared/events.ts';
+import { EVENT, GENERATION_PHASE, type EventType, type ErrorKind, type GenerationPhase, type RetryInfo } from '../../../shared/events.ts';
 import { ORIGIN } from '../../../shared/origins.ts';
 import { splitAttachmentNotes } from '../../../shared/attachment_note.ts';
 import type { RawUsage } from '../../../shared/usage.ts';
@@ -60,6 +60,10 @@ export type Turn = {
   kind: 'turn', id: string,
   /** The one-line status while working; null once settled. */
   status: string | null,
+  /** The live model-request phase while a request is running; inferred, not reported by the API. */
+  phase: GenerationPhase | null,
+  /** Estimated tokens per second while the request is drafting; null otherwise. */
+  liveTps: number | null,
   activity: Entry[],
   /** The candidate answer: the newest prose, until more work follows it. */
   answer: string,
@@ -165,9 +169,21 @@ export function statusOf(name: string, args?: unknown): string {
   return `Using ${n}…`;
 }
 
+export const PHASE_TEXT: Record<GenerationPhase, string> = {
+  [GENERATION_PHASE.CONNECTING]: 'Waiting for connection…',
+  [GENERATION_PHASE.READING]: 'Reading…',
+  [GENERATION_PHASE.DRAFTING]: 'Drafting…'
+};
+
+/** The request is over (tool call, stop, error): its phase no longer applies. */
+function endPhase(turn: Turn) {
+  turn.phase = null;
+  turn.liveTps = null;
+}
+
 function startTurn(m: Model, now: number): Turn {
   const turn: Turn = {
-    kind: 'turn', id: nextId(m, 't'), status: 'Thinking…', activity: [], answer: '', answerAt: 0, replied: false, shot: null, answeredAt: null, pending: [], outputs: [],
+    kind: 'turn', id: nextId(m, 't'), status: 'Thinking…', phase: null, liveTps: null, activity: [], answer: '', answerAt: 0, replied: false, shot: null, answeredAt: null, pending: [], outputs: [],
     notices: [], errors: [], retrying: null, usage: [], startedAt: m.replaying ? null : now, finishedAt: null, done: false
   };
   m.items.push(turn);
@@ -211,6 +227,8 @@ export function finishTurn(m: Model, now = Date.now()) {
   const turn = m.cur;
   if (!turn) return;
   turn.status = null;
+  turn.phase = null;
+  turn.liveTps = null;
   turn.retrying = null;
   turn.done = true;
   turn.pending = [];
@@ -265,6 +283,13 @@ const HANDLERS: Record<EventType, Handler> = {
   },
   [EVENT.QUEUE]: (m, ev) => { m.queue = ev.items || []; },
   [EVENT.NEXT_RUN]: (m) => { m.nextRun = true; },
+  [EVENT.PHASE]: (m, ev, now) => {
+    const turn = turnOf(m, now);
+    const phase = ev.phase;
+    if (phase !== GENERATION_PHASE.CONNECTING && phase !== GENERATION_PHASE.READING && phase !== GENERATION_PHASE.DRAFTING) return;
+    turn.phase = phase;
+    turn.liveTps = typeof ev.tps === 'number' && Number.isFinite(ev.tps) && ev.tps > 0 ? ev.tps : null;
+  },
   [EVENT.REASONING]: (m, ev, now) => {
     const turn = turnOf(m, now);
     // A fresh thought starts the next round: whatever prose stood was narration.
@@ -275,7 +300,7 @@ const HANDLERS: Record<EventType, Handler> = {
     }
     if (ev.skip) m.thought.skip = true;
     m.thought.text += ev.delta ?? '';
-    if (!turn.answer) turn.status = 'Thinking…';
+    if (!turn.answer) turn.status = PHASE_TEXT[GENERATION_PHASE.DRAFTING];
   },
   [EVENT.TEXT]: (m, ev, now) => {
     const turn = turnOf(m, now);
@@ -301,6 +326,7 @@ const HANDLERS: Record<EventType, Handler> = {
   },
   [EVENT.TOOL_CALL]: (m, ev, now) => {
     const turn = turnOf(m, now);
+    endPhase(turn);
     endThought(m, now);
     demote(m, turn);
     turn.activity.push({
@@ -337,6 +363,7 @@ const HANDLERS: Record<EventType, Handler> = {
   },
   [EVENT.APPROVAL]: (m, ev, now) => {
     const turn = turnOf(m, now);
+    endPhase(turn);
     const s = step(turn, ev.id);
     if (s) s.state = 'waiting';
     if (!turn.pending.some((p) => p.kind === 'approval' && p.callId === ev.id)) {
@@ -358,6 +385,7 @@ const HANDLERS: Record<EventType, Handler> = {
   },
   [EVENT.QUESTION]: (m, ev, now) => {
     const turn = turnOf(m, now);
+    endPhase(turn);
     // The question carries its own id, not the tool call's: it belongs to the
     // ask_user call still running (calls that ask are sequential).
     const ask = [...turn.activity].reverse().find((e): e is ToolStep => e.kind === 'tool' && short(e.name) === 'ask_user' && e.state === 'running');
@@ -393,18 +421,21 @@ const HANDLERS: Record<EventType, Handler> = {
     demote(m, turn);
     const retry = ev.retry as RetryInfo | undefined;
     if (retry) {
+      endPhase(turn);
       turn.retrying = { text: String(ev.text ?? ''), attempt: Number(retry.attempt) || 1, of: Number(retry.of) || 1 };
       turn.status = RECONNECTING;
       return;
     }
     if (typeof ev.waiting === 'boolean') {
-      turn.status = ev.waiting ? 'Initializing…' : 'Thinking…';
+      endPhase(turn);
+      turn.status = ev.waiting ? 'Initializing…' : PHASE_TEXT[GENERATION_PHASE.CONNECTING];
       if (!String(ev.text ?? '').trim()) return;
     }
     turn.notices.push(String(ev.text ?? ''));
   },
   [EVENT.ERROR]: (m, ev, now) => {
     const turn = turnOf(m, now);
+    endPhase(turn);
     turn.errors.push({
       text: String(ev.error ?? 'failed'),
       ...(ev.detail ? { detail: String(ev.detail) } : {}),
@@ -421,7 +452,9 @@ const RECONNECTING = 'Reconnecting…';
 
 export function applyEvent(m: Model, ev: StreamEvent, now = Date.now()) {
   const turn = m.cur;
-  if (turn?.retrying && REACHED.has(ev.type)) {
+  const reached = REACHED.has(ev.type)
+    || (ev.type === EVENT.PHASE && (ev.phase === GENERATION_PHASE.READING || ev.phase === GENERATION_PHASE.DRAFTING));
+  if (turn?.retrying && reached) {
     turn.retrying = null;
     if (turn.status === RECONNECTING) turn.status = 'Thinking…';
   }

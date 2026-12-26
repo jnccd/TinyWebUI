@@ -47,7 +47,9 @@ button.activity-row:active:not(:disabled) { transform: none; }
 .activity-label { color: var(--fg); font-weight: 500; }
 .activity-count { color: var(--faint); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-/* The live status: one line, softly shimmering, never a wall of events. */
+/* The live status: a phase and, while drafting, its rate under it. */
+.status-stack { display: flex; flex-direction: column; gap: .05rem; min-width: 0; }
+.status-rate { color: var(--faint); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; line-height: 1.1; }
 .status-line {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
   background: linear-gradient(90deg, var(--muted) 0%, var(--muted) 40%, var(--fg) 50%, var(--muted) 60%, var(--muted) 100%);

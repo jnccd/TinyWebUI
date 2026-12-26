@@ -7,7 +7,8 @@
  * only while open.
  */
 import { computed, ref } from 'vue';
-import type { Turn } from '../../model/turn_model.ts';
+import { PHASE_TEXT, type Turn } from '../../model/turn_model.ts';
+import { tokensPerSecond } from '../context_usage.ts';
 import ToolStep from './ToolStep.vue';
 import UsageLine from './UsageLine.vue';
 import Markdown from '../Markdown.vue';
@@ -21,12 +22,21 @@ const working = computed(() => !props.turn.done);
 const live = computed(() => working.value && !props.turn.answer.trim());
 const tools = computed(() => props.turn.activity.filter((e) => e.kind === 'tool').length);
 const steps = computed(() => props.turn.activity.filter((e) => e.kind !== 'usage').length);
+const liveStatus = computed(() => {
+  const t = props.turn;
+  if (t.retrying) return 'Reconnecting…';
+  return (t.phase ? PHASE_TEXT[t.phase] : '') || t.status || 'Working…';
+});
+const liveRate = computed(() => {
+  const tps = props.turn.liveTps;
+  return tps != null && tps > 0 ? `~${tokensPerSecond(tps)} tk/s` : '';
+});
 
 // A duration under a tenth of a second is replayed events landing together
 // (a rejoin, a reload), not a real timing: it says nothing.
 const secs = (a: number | null, b: number | null) => (a && b && b - a >= 100 ? `${((b - a) / 1000).toFixed(1)}s` : '');
 const thoughtLabel = (e: { startedAt: number | null, endedAt: number | null }) => {
-  if (!e.endedAt && working.value) return 'Thinking…';
+  if (!e.endedAt && working.value) return PHASE_TEXT.drafting;
   const took = secs(e.startedAt, e.endedAt);
   return took ? `Thought for ${took}` : 'Reasoning';
 };
@@ -48,10 +58,13 @@ const recap = computed(() => {
 <template>
   <div class="activity" :class="{ open, live, working }">
     <button type="button" class="activity-row" :aria-expanded="open" :disabled="!steps"
-            :aria-label="live ? `${turn.status || 'Working'} — show activity` : 'Show activity'" @click="open = !open">
+            :aria-label="live ? `${liveStatus} — show activity` : 'Show activity'" @click="open = !open">
       <template v-if="live">
         <span class="status-dot" aria-hidden="true" />
-        <span class="status-line" role="status" aria-live="polite">{{ turn.status || 'Working…' }}</span>
+        <span class="status-stack">
+          <span class="status-line" role="status" aria-live="polite">{{ liveStatus }}</span>
+          <span v-if="liveRate" class="status-rate">{{ liveRate }}</span>
+        </span>
         <span v-if="steps" class="activity-count">{{ steps }} step{{ steps === 1 ? '' : 's' }}</span>
       </template>
       <template v-else>
