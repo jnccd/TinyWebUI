@@ -11,6 +11,12 @@
       "type": "string",
       "x-change": "editable (UI writes it back here)"
     },
+    "maxConcurrentSessions": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How many chat turns may use the default connection at once; 0 is no limit. Connectors have their own setting.",
+      "x-change": "editable (UI writes it back here)"
+    },
     "model": {
       "type": "string",
       "x-change": "editable (UI writes it back here)"
@@ -232,6 +238,11 @@
           },
           "apiKey": {
             "type": "string"
+          },
+          "maxConcurrentSessions": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many chat turns may use this connector at once; others wait before their first model request. 0 is no limit."
           },
           "models": {
             "type": "array",

@@ -69,8 +69,12 @@ export interface ModelEntry {
   thinking?: ThinkingSpec;
 }
 
-/** A named endpoint; `models` only in the file's nested shape (see flattenCatalog). */
-export interface Connector { id: string; label?: string; baseUrl: string; apiKey?: string; models?: ModelEntry[] }
+/**
+ * A named endpoint; `models` only in the file's nested shape (see
+ * flattenCatalog). `maxConcurrentSessions` caps how many chat turns may use
+ * the endpoint at once; 0 or unset means no cap.
+ */
+export interface Connector { id: string; label?: string; baseUrl: string; apiKey?: string; maxConcurrentSessions?: number; models?: ModelEntry[] }
 
 /** The part of the config the catalog lives in. */
 export interface CatalogConfig { model: string; models: ModelEntry[]; connectors: Connector[] }
@@ -270,8 +274,12 @@ export function connectorProblems(cfg: Record<string, any>): string[] {
     ids.add(c.id);
     // A nested `models` that is a list was already lifted out by flattenCatalog.
     if (c.models !== undefined) out.push(`${at}.models must be a list of model entries`);
-    for (const k of Object.keys(c)) if (!['id', 'label', 'baseUrl', 'apiKey', 'models'].includes(k)) out.push(`${at}.${k} is not a known setting (known: id, label, baseUrl, apiKey, models)`);
+    for (const k of Object.keys(c)) if (!['id', 'label', 'baseUrl', 'apiKey', 'maxConcurrentSessions', 'models'].includes(k)) out.push(`${at}.${k} is not a known setting (known: id, label, baseUrl, apiKey, maxConcurrentSessions, models)`);
     for (const k of ['label', 'apiKey']) if (c[k] !== undefined && typeof c[k] !== 'string') out.push(`${at}.${k} must be a string`);
+    if (c.maxConcurrentSessions !== undefined
+        && !(Number.isInteger(c.maxConcurrentSessions) && c.maxConcurrentSessions >= 0)) {
+      out.push(`${at}.maxConcurrentSessions must be a whole number >= 0 (0: no limit)`);
+    }
     try {
       if (!/^https?:$/.test(new URL(c.baseUrl).protocol)) throw new Error('scheme');
     } catch { out.push(`${at}.baseUrl must be an http(s) URL`); }

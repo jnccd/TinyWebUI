@@ -48,6 +48,14 @@ picked while it is open. A pick elsewhere, or a new default, never moves it.
 While the model is still enabled and the person's role still allows it, the
 chat stays on it; otherwise it falls back to the person's default.
 
+A provider connection can cap how many turns use it at once
+(`maxConcurrentSessions`). A run takes a slot before its first model request
+and holds it through tool rounds and the title request; other runs wait before
+their first request. This is a session cap, not just an HTTP concurrency cap:
+the same few chats stay warm in a local server's prompt cache. On a connector
+the setting is its own; models without a connector use the top-level value.
+0 means no cap.
+
 ### Assistants
 
 An assistant is a persona someone talks to in a messenger thread of their own:

@@ -44,6 +44,8 @@ export interface ImageGenerationConfig { model: string; connector: string; api: 
 export interface Config {
   baseUrl: string;
   apiKey: string;
+  /** Cap on chat turns using the default connection at once; 0 leaves it uncapped. */
+  maxConcurrentSessions: number;
   model: string;
   models: ModelEntry[];
   connectors: Connector[];
@@ -195,6 +197,9 @@ export const DEFAULTS: Omit<Config, 'access'> = {
   // Code and the environment ($TINYWEBUI_BASE_URL) may still set one.
   baseUrl: '',
   apiKey: '',
+  // How many chat turns may use the default connection at once. 0 is no cap;
+  // a connector can set its own under connectors[].maxConcurrentSessions.
+  maxConcurrentSessions: 0,
   // The default model: a catalog id, or with an empty catalog any model id.
   model: '',
   // The model catalog (see server/config/models.js). Empty everywhere: any model
@@ -903,6 +908,10 @@ export function configProblems(raw: Record<string, any>): string[] {
       if (!(Number.isInteger(value) && value >= 0)) problems.push('toolResultCompactionTokens must be a whole number >= 0 (0: off)');
       continue;
     }
+    if (key === 'maxConcurrentSessions') {
+      if (!(Number.isInteger(value) && value >= 0)) problems.push('maxConcurrentSessions must be a whole number >= 0 (0: no limit)');
+      continue;
+    }
     if (key === 'sessionTtlDays') {
       // The cookie's Max-Age is whole seconds of this, so a fraction of a day is fine; none or less is not.
       if (!(typeof value === 'number' && value > 0 && value <= 3650)) problems.push('sessionTtlDays must be a number of days above 0 and at most 3650');
@@ -938,7 +947,7 @@ export const WRITABLE = new Set([
   'assistantScreenshots', 'assistantCheckIn',
   // The deployment's endpoints and catalog: only the sole user or an admin may
   // send these (see SECRET_PATCH_KEYS in policy.js); keys are write-only.
-  'baseUrl', 'apiKey', 'models', 'connectors',
+  'baseUrl', 'apiKey', 'maxConcurrentSessions', 'models', 'connectors',
   'compactionSummaryTokens', 'compactionPadding', 'compactionTargetPercent', 'toolResultCompactionTokens',
   'autoTitle', 'expandCharBudget', 'cache', 'reasoningReplay', 'extraBody'
 ]);

@@ -29,7 +29,8 @@ server/
                  rules, budget footer), history.ts (valid tool history), attribution.ts,
                  types.ts (messages, tool defs, request body: the wire shapes)
   chat/          a turn wired to the app: llm.ts (runChat: store, compaction, window),
-                 tool_executor.ts, runs.ts (turns in flight + streaming), compact.ts
+                 tool_executor.ts, runs.ts (turns in flight + streaming), compact.ts,
+                 session_limiter.ts (per-provider turn slots)
   tools/         built-in tools the model can call (read_document, search_chats, ask_user, ...);
                  types.ts (the tool contract)
   retrieval/     hybrid search engine (BM25 + embeddings, RRF) over any registered corpus

@@ -100,6 +100,11 @@ function addModel() {
           <small>On save, it is deleted from the secrets file.</small>
         </div>
         <div>
+          <label :for="fid('maxSessions')">Max concurrent sessions</label>
+          <input :id="fid('maxSessions')" v-model="connector.maxConcurrentSessions" type="number" min="0" step="1" placeholder="unlimited" :disabled="locked">
+          <small>How many chats may have a turn running against this provider at once. Others wait before their first model request. Leave blank or 0 for no limit.</small>
+        </div>
+        <div>
           <label :for="fid('test')">Check it</label>
           <span class="set-inline-btn set-test">
             <button :id="fid('test')" type="button" :disabled="locked" @click="test">Test connection</button>

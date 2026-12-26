@@ -21,6 +21,10 @@ const emit = defineEmits<{ endpoint: [], connector: [c: ConnectorDraft], model: 
 const DEFAULT_KEY = 'default';
 const cardKey = (c: ConnectorDraft) => `connector:${c.id.trim() || c.key}`;
 const host = (url: string) => { try { return new URL(url).host || url; } catch { return url; } };
+const limitText = (value: string | number | undefined) => {
+  const n = Number(value);
+  return n > 0 ? ` · max ${n} sessions` : '';
+};
 const under = (cid: string) => props.draft.models.filter((m) => (m.connector || '') === cid);
 const ids = computed(() => new Set(props.draft.connectors.map((c) => c.id.trim())));
 // Models naming a connector that no longer exists still need a way in.
@@ -55,7 +59,7 @@ const healthTitle = (key: string) => {
   <div>
     <section v-if="draft.defaultEndpoint" class="set-group ep-card">
       <div class="ep-head">
-        <div><h3>Default connection</h3><p><template v-if="showHealth(DEFAULT_KEY)"><span class="conn-health" :class="healthClass(DEFAULT_KEY)" :title="healthTitle(DEFAULT_KEY)"><span class="conn-dot" aria-hidden="true"></span>{{ healthLabel(DEFAULT_KEY) }}</span> </template>{{ baseUrl ? host(baseUrl) : 'no URL set' }} · {{ draft.defaultKey.set ? `key …${draft.defaultKey.hint}` : 'no key' }}</p></div>
+        <div><h3>Default connection</h3><p><template v-if="showHealth(DEFAULT_KEY)"><span class="conn-health" :class="healthClass(DEFAULT_KEY)" :title="healthTitle(DEFAULT_KEY)"><span class="conn-dot" aria-hidden="true"></span>{{ healthLabel(DEFAULT_KEY) }}</span> </template>{{ baseUrl ? host(baseUrl) : 'no URL set' }} · {{ draft.defaultKey.set ? `key …${draft.defaultKey.hint}` : 'no key' }}{{ limitText(draft.form.maxConcurrentSessions) }}</p></div>
         <button type="button" @click="emit('endpoint')">Edit</button>
       </div>
       <div v-if="under('').length" class="model-list">
@@ -78,7 +82,7 @@ const healthTitle = (key: string) => {
     <section v-for="c in draft.connectors" :key="c.key" class="set-group ep-card">
       <div class="ep-head">
         <div><h3>{{ c.label || c.id || 'New connection' }}</h3>
-          <p><template v-if="showHealth(healthKey(c))"><span class="conn-health" :class="healthClass(healthKey(c))" :title="healthTitle(healthKey(c))"><span class="conn-dot" aria-hidden="true"></span>{{ healthLabel(healthKey(c)) }}</span> </template>{{ c.id ? `${c.id} · ` : '' }}{{ c.baseUrl ? host(c.baseUrl) : 'no URL set' }} · {{ c.apiKey || (c.hasApiKey && !c.clearKey) ? 'key set' : 'no key' }}</p></div>
+          <p><template v-if="showHealth(healthKey(c))"><span class="conn-health" :class="healthClass(healthKey(c))" :title="healthTitle(healthKey(c))"><span class="conn-dot" aria-hidden="true"></span>{{ healthLabel(healthKey(c)) }}</span> </template>{{ c.id ? `${c.id} · ` : '' }}{{ c.baseUrl ? host(c.baseUrl) : 'no URL set' }} · {{ c.apiKey || (c.hasApiKey && !c.clearKey) ? 'key set' : 'no key' }}{{ limitText(c.maxConcurrentSessions) }}</p></div>
         <button type="button" @click="emit('connector', c)">Edit</button>
       </div>
       <div v-if="under(c.id.trim()).length" class="model-list">

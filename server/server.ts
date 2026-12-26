@@ -142,7 +142,7 @@ export const API_ROUTES = routeTable({} as App).map((r) => [r.method, r.path, r.
 
 // Fields a non-admin never sees: credentials (every SECRET_KEYS key, whatever
 // its name), and where the deployment's trust boundary sits.
-const ADMIN_ONLY_FIELDS = /^(apiKey|keyHint|connectors|authPassword|sessionSecret|google|oidc|baseUrl|trusted|adminEmails|mcpFiles|models$)/;
+const ADMIN_ONLY_FIELDS = /^(apiKey|keyHint|connectors|authPassword|sessionSecret|google|oidc|baseUrl|maxConcurrentSessions|trusted|adminEmails|mcpFiles|models$)/;
 
 const LOOPBACK_BINDS = ['127.0.0.1', '::1', 'localhost'];
 /** The meta-table name of the one-time pass that strips stored images' metadata. */

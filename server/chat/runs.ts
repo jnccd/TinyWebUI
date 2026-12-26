@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { ASSISTANT_KIND, REACT, TINY_ID, resolveAssistant, toolAllowed, approvalPolicy, type ResolvedAssistant } from '../assistant/assistant.ts';
 import { runChat } from './llm.ts';
-import { effectiveConfig, findEntry, takesImages, thinkingFor, usesTools } from '../config/models.ts';
+import { createSessionLimiter } from './session_limiter.ts';
+import { effectiveConfig, findConnector, findEntry, takesImages, thinkingFor, usesTools } from '../config/models.ts';
 import { roleSettingsFor } from '../access/policy.ts';
 import { logger } from '../log.ts';
 import { EVENT, ERROR_KIND } from '../../shared/events.ts';
@@ -110,6 +111,25 @@ export type Runs = ReturnType<typeof createRuns>;
 export function createRuns(app: RunsApp) {
   const { store } = app;
   const runs = new Map<string, Run>();
+  // One set of provider slots for every turn in this server process.
+  const sessions = createSessionLimiter();
+
+  /** The configured provider and session cap a model entry will run on. */
+  function sessionSlot(entry: { connector?: string } | null): { key: string; limit: number; label: string } {
+    const conn = entry?.connector ? findConnector(app.cfg, entry.connector) : null;
+    if (conn) {
+      return {
+        key: `connector:${conn.id}`,
+        limit: Number(conn.maxConcurrentSessions) || 0,
+        label: conn.label || conn.id
+      };
+    }
+    return {
+      key: 'default',
+      limit: Number(app.cfg.maxConcurrentSessions) || 0,
+      label: 'the default connection'
+    };
+  }
 
   const get = (chatId: string) => runs.get(chatId);
   const isRunning = (chatId: string) => {
@@ -265,6 +285,7 @@ export function createRuns(app: RunsApp) {
 
     // Not awaited: the run outlives the request that started it.
     void (async () => {
+      let release: (() => void) | null = null;
       try {
         // Always sent when the model has a level. An endpoint that ignores it
         // answers as usual; one that rejects it has the field dropped for the
@@ -273,6 +294,10 @@ export function createRuns(app: RunsApp) {
         // The role's settings for this model are looked up by its catalog id, which is how the role editor names it.
         const entry = findEntry(app.cfg, model ?? app.cfg.model);
         const modelId = entry?.id ?? model ?? app.cfg.model;
+        const slot = sessionSlot(entry);
+        release = await sessions.acquire(slot.key, slot.limit, run.ac.signal, () => {
+          emit({ type: EVENT.NOTICE, text: `Waiting for a free session on ${slot.label}; this connection runs ${slot.limit} at a time.` });
+        });
         const base = { ...effectiveConfig(app.cfg, model, roleSettingsFor(app.cfg, role, modelId)), thinkingLevel: think?.level ?? null, thinkingSend: think?.send, thinkingValue: think?.value ?? null,
           // Whether tools' pictures may reach this model; a model that turns out to refuse them anyway is handled in post().
           images: takesImages(entry) };
@@ -319,51 +344,55 @@ export function createRuns(app: RunsApp) {
           : err instanceof ConnectionError ? { type: EVENT.ERROR, error: err.message, detail: err.detail, kind: ERROR_KIND.CONNECTION }
             : { type: EVENT.ERROR, error: err.message });
       } finally {
-        run.completion = null;
-        // Now that the answer is in the store, the title can use it. A title
-        // still on its way gets a moment to land in this stream; never after a
-        // stop, which should end at once. Later, the sidebar's poll picks it up.
-        if (!titling && titleCfg && titleFrom?.trim() && titleCfg.autoTitle !== false
-            && !assistantOf(chat.id) && store.chats.byId(chat.id)?.title_manual !== 1) {
-          titling = nameChat(titleCfg, titleFrom, titleAtStart);
+        try {
+          run.completion = null;
+          // Now that the answer is in the store, the title can use it. A title
+          // still on its way gets a moment to land in this stream; never after a
+          // stop, which should end at once. Later, the sidebar's poll picks it up.
+          if (!titling && titleCfg && titleFrom?.trim() && titleCfg.autoTitle !== false
+              && !assistantOf(chat.id) && store.chats.byId(chat.id)?.title_manual !== 1) {
+            titling = nameChat(titleCfg, titleFrom, titleAtStart);
+          }
+          if (titling && !run.ac.signal.aborted) {
+            let wait: NodeJS.Timeout | undefined;
+            await Promise.race([titling, new Promise<void>((r) => { wait = setTimeout(r, TITLE_WAIT_MS); })]);
+            clearTimeout(wait);
+          }
+          store.chats.touch(chat.id);
+          run.done = true;
+          app.retrieval.ingest(CORPUS.CHATS, chat.id).catch((err) => log.error(`embedding chat ${chat.id} failed: ${err.message}`));
+          // The run would go idle here, so the oldest queued item starts the
+          // next one -- in this same synchronous block, so nothing queued before
+          // `done` flipped can be missed. A stop or failure delivers nothing:
+          // the queue stays put and the client hands it back to the composer.
+          const ok = !run.events.some((event) => event.type === EVENT.ERROR) && !run.ac.signal.aborted;
+          const next = ok && !unattended ? store.chats.takeQueued(chat.id, { first: true })[0] : null;
+          if (next) {
+            emit({ type: EVENT.NEXT_RUN });
+            // The chat's model as it is now: one picked while this turn ran
+            // (already checked by its route) is the one the follow-up was sent under.
+            start({
+              chat, tools, model: store.chats.byId(chat.id)?.model ?? model, lead: next.content, instructions, thinking, role,
+              titleFrom: app.cfg.autoTitle === 'every' ? next.content : null
+            });
+          }
+          // What an automation's record keeps: the error with what lay under it, as nobody watched it happen.
+          const failed = run.events.find((event) => event.type === EVENT.ERROR);
+          const why = failed && [failed.error, failed.detail].filter(Boolean).join(': ');
+          try { onFinish?.({
+            ok,
+            error: (why as string | undefined) || (run.ac.signal.aborted ? 'Stopped.' : null),
+            result: store.messages.list(chat.id).slice(run.baseCount).filter((m) => m.role === 'assistant').at(-1)?.content || ''
+          }); } catch { /* a run observer cannot disrupt chat teardown */ }
+          for (const sub of run.subs) { try { sub.end(); } catch { /* already gone */ } }
+          run.subs.clear();
+          // Held briefly so a client reconnecting a second later still gets the
+          // tail of the turn rather than a 404.
+          setTimeout(() => { if (runs.get(chat.id) === run) runs.delete(chat.id); }, RETAIN_MS).unref();
+          queueMicrotask(() => app.onRunIdle(chat.id));
+        } finally {
+          release?.();
         }
-        if (titling && !run.ac.signal.aborted) {
-          let wait: NodeJS.Timeout | undefined;
-          await Promise.race([titling, new Promise<void>((r) => { wait = setTimeout(r, TITLE_WAIT_MS); })]);
-          clearTimeout(wait);
-        }
-        store.chats.touch(chat.id);
-        run.done = true;
-        app.retrieval.ingest(CORPUS.CHATS, chat.id).catch((err) => log.error(`embedding chat ${chat.id} failed: ${err.message}`));
-        // The run would go idle here, so the oldest queued item starts the
-        // next one -- in this same synchronous block, so nothing queued before
-        // `done` flipped can be missed. A stop or failure delivers nothing:
-        // the queue stays put and the client hands it back to the composer.
-        const ok = !run.events.some((event) => event.type === EVENT.ERROR) && !run.ac.signal.aborted;
-        const next = ok && !unattended ? store.chats.takeQueued(chat.id, { first: true })[0] : null;
-        if (next) {
-          emit({ type: EVENT.NEXT_RUN });
-          // The chat's model as it is now: one picked while this turn ran
-          // (already checked by its route) is the one the follow-up was sent under.
-          start({
-            chat, tools, model: store.chats.byId(chat.id)?.model ?? model, lead: next.content, instructions, thinking, role,
-            titleFrom: app.cfg.autoTitle === 'every' ? next.content : null
-          });
-        }
-        // What an automation's record keeps: the error with what lay under it, as nobody watched it happen.
-        const failed = run.events.find((event) => event.type === EVENT.ERROR);
-        const why = failed && [failed.error, failed.detail].filter(Boolean).join(': ');
-        try { onFinish?.({
-          ok,
-          error: (why as string | undefined) || (run.ac.signal.aborted ? 'Stopped.' : null),
-          result: store.messages.list(chat.id).slice(run.baseCount).filter((m) => m.role === 'assistant').at(-1)?.content || ''
-        }); } catch { /* a run observer cannot disrupt chat teardown */ }
-        for (const sub of run.subs) { try { sub.end(); } catch { /* already gone */ } }
-        run.subs.clear();
-        // Held briefly so a client reconnecting a second later still gets the
-        // tail of the turn rather than a 404.
-        setTimeout(() => { if (runs.get(chat.id) === run) runs.delete(chat.id); }, RETAIN_MS).unref();
-        queueMicrotask(() => app.onRunIdle(chat.id));
       }
     })();
 

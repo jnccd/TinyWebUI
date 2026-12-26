@@ -536,6 +536,11 @@ export function configSchema() {
     'x-change': 'editable (UI writes it back here)'
   };
   properties.toolApproval = { enum: TOOL_APPROVALS, 'x-change': 'editable (UI writes it back here)' };
+  properties.maxConcurrentSessions = {
+    type: 'integer', minimum: 0,
+    description: 'How many chat turns may use the default connection at once; 0 is no limit. Connectors have their own setting.',
+    'x-change': 'editable (UI writes it back here)'
+  };
   properties.trustedProxyCidrs = { type: 'array', items: { type: 'string' }, 'x-change': 'file-only' };
   properties.mcpFiles = {
     type: 'array', items: { type: 'string' }, 'x-change': 'editable (UI writes it back here)',
@@ -634,6 +639,10 @@ export function configSchema() {
       type: 'object', additionalProperties: false, required: ['id', 'baseUrl'],
       properties: {
         id: { type: 'string' }, label: { type: 'string' }, baseUrl: { type: 'string' }, apiKey: { type: 'string' },
+        maxConcurrentSessions: {
+          type: 'integer', minimum: 0,
+          description: 'How many chat turns may use this connector at once; others wait before their first model request. 0 is no limit.'
+        },
         models: { type: 'array', items: modelEntry(true), description: 'Catalog entries served by this connector.' }
       }
     }

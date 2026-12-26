@@ -219,6 +219,9 @@ const { isOpen } = usePanel(PANEL.MODELS, {
             <input id="apiKey" v-model="draft.form.apiKey" type="password" autocomplete="new-password" spellcheck="false" :disabled="locked('apiKey')" :title="why('apiKey')"
                    :placeholder="draft.defaultKey.set ? `set (…${draft.defaultKey.hint}) — blank keeps it` : 'optional'">
             <small>{{ draft.defaultKey.set ? 'Write-only. Blank keeps the current key.' : 'Optional: leave blank for a server that needs none.' }}</small></div>
+          <div><label for="maxConcurrentSessions">Max concurrent sessions</label>
+            <input id="maxConcurrentSessions" v-model="draft.form.maxConcurrentSessions" type="number" min="0" step="1" placeholder="unlimited" :disabled="locked('maxConcurrentSessions')" :title="why('maxConcurrentSessions')">
+            <small>How many chats may have a turn running against the default connection at once. Others wait before their first model request. Leave blank or 0 for no limit.</small></div>
           <div class="cfg-actions span-2"><button type="button" :disabled="locked('baseUrl') || discovering" @click="testDefault">Test connection</button><button type="button" class="primary with-icon" :disabled="locked('baseUrl') || discovering" @click="discoverDefault">Discover models<Icon name="arrowRight" /></button><span class="head-status">{{ testMsg }}</span></div>
         </div>
       </section>

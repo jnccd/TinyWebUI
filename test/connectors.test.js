@@ -28,6 +28,9 @@ test('connector problems are named', () => {
   assert.match(bad({ connectors: [{ id: 'x', baseUrl: 'ftp://nope' }] }).join(), /baseUrl must be an http\(s\) URL/);
   assert.match(bad({ connectors: [{ id: 'x', baseUrl: 'http://h' }, { id: 'x', baseUrl: 'http://h' }] }).join(), /listed twice/);
   assert.match(bad({ models: [{ id: 'm', connector: 'missing' }] }).join(), /"missing" is not in connectors/);
+  assert.match(bad({ connectors: [{ id: 'x', baseUrl: 'http://h', maxConcurrentSessions: -1 }] }).join(), /maxConcurrentSessions must be/);
+  assert.match(bad({ connectors: [{ id: 'x', baseUrl: 'http://h', maxConcurrentSessions: 1.5 }] }).join(), /maxConcurrentSessions must be/);
+  assert.deepEqual(bad({ connectors: [{ id: 'x', baseUrl: 'http://h', maxConcurrentSessions: 0 }] }), []);
   assert.match(bad({ models: [{ id: 'm', tags: ['telepathy'] }] }).join(), /tags must be a list/);
   assert.deepEqual(bad({ connectors: [{ id: 'x', baseUrl: 'http://h' }], models: [{ id: 'm', connector: 'x', tags: ['vision'] }], model: 'm' }), []);
 });
@@ -102,15 +105,15 @@ test('a key written into the config file moves to the secrets file on start', ()
 });
 
 test('an admin saves a connector: the key lands in the secrets file, never in the config, a response or the log', async () => {
-  const r = await post(root, { connectors: [{ id: 'local', label: 'Local', baseUrl: 'http://localhost:11434/v1', apiKey: SECRET }] });
+  const r = await post(root, { connectors: [{ id: 'local', label: 'Local', baseUrl: 'http://localhost:11434/v1', maxConcurrentSessions: 2, apiKey: SECRET }] });
   assert.equal(r.status, 200);
   assert.equal(readSecrets().connectors.local.apiKey, SECRET);
   assert.ok(!readFileSync(configFile, 'utf8').includes(SECRET), 'the config file holds the shape only');
-  assert.deepEqual(readCfg().connectors[0], { id: 'local', label: 'Local', baseUrl: 'http://localhost:11434/v1' });
+  assert.deepEqual(readCfg().connectors[0], { id: 'local', label: 'Local', baseUrl: 'http://localhost:11434/v1', maxConcurrentSessions: 2 });
   assert.ok(!JSON.stringify(r.data).includes(SECRET));
   const got = (await root('/api/config')).data;
   assert.ok(!JSON.stringify(got).includes(SECRET));
-  assert.deepEqual([got.connectors[0].hasApiKey, got.connectors[0].keyHint], [true, '3456']);
+  assert.deepEqual([got.connectors[0].hasApiKey, got.connectors[0].keyHint, got.connectors[0].maxConcurrentSessions], [true, '3456', 2]);
   assert.ok(!logged.join('\n').includes(SECRET), 'audit redacts secrets');
 });
 
@@ -129,6 +132,14 @@ test('the top-level key follows the same rules', async () => {
   assert.equal(readCfg().apiKey, undefined);
   await post(root, { apiKey: '' });
   assert.equal(readSecrets().apiKey, 'sk-top-level-key-9999', 'empty means unchanged');
+});
+
+test('the default connection carries its own session cap', async () => {
+  const r = await post(root, { maxConcurrentSessions: 2 });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(readCfg().maxConcurrentSessions, 2);
+  assert.equal((await root('/api/config')).data.maxConcurrentSessions, 2);
+  await post(root, { maxConcurrentSessions: 0 });
 });
 
 test('a key can point at the environment instead; the page cannot overwrite it', async () => {
@@ -170,11 +181,11 @@ test('a saved catalog is written nested under its connector, and read back flat'
 
 test('a role with the settings feature cannot touch credentials or see connectors', async () => {
   assert.equal((await post(user, { systemPrompt: 'mine' })).status, 200);
-  for (const body of [{ apiKey: 'x' }, { baseUrl: 'http://evil/v1' }, { connectors: [] }, { models: [] }]) {
+  for (const body of [{ apiKey: 'x' }, { baseUrl: 'http://evil/v1' }, { maxConcurrentSessions: 2 }, { connectors: [] }, { models: [] }]) {
     const r = await post(user, body);
     assert.equal(r.status, 403, JSON.stringify(body));
     assert.match(r.data.error, /only an admin/);
   }
   const seen = (await user('/api/config')).data;
-  for (const k of ['connectors', 'baseUrl', 'keyHint', 'apiKey']) assert.ok(!(k in seen), `${k} hidden from non-admins`);
+  for (const k of ['connectors', 'baseUrl', 'maxConcurrentSessions', 'keyHint', 'apiKey']) assert.ok(!(k in seen), `${k} hidden from non-admins`);
 });

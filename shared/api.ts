@@ -231,6 +231,7 @@ export interface ConnectorView {
   id: string;
   label?: string;
   baseUrl: string;
+  maxConcurrentSessions?: number;
   models?: ModelEntryView[];
   hasApiKey: boolean;
   keyHint: string | null;
@@ -294,6 +295,7 @@ export interface ConfigReply {
   models?: ModelEntryView[];
   connectors?: ConnectorView[];
   baseUrl?: string;
+  maxConcurrentSessions?: number;
   hasApiKey?: boolean;
   keyHint?: string | null;
   /** Whether the default model's turns have an endpoint to go to. */

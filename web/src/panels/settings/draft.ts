@@ -60,6 +60,7 @@ export const SECTIONS = ['Prompt', 'Sampling', 'Tools', 'Caching', 'Advanced'];
 
 export type ConnectorDraft = {
   key: string, id: string, savedId: string, label: string, baseUrl: string,
+  maxConcurrentSessions: string,
   apiKey: string, clearKey: boolean, hasApiKey: boolean, keyHint: string
 };
 export type ModelDraft = {
@@ -87,7 +88,7 @@ export type Draft = {
 const str = (v: unknown, fallback = '') => (v == null ? fallback : String(v));
 
 export function connectorDraft(c: Partial<ConnectorView> = {}): ConnectorDraft {
-  return { key: newId(), id: c.id || '', savedId: c.id || '', label: c.label || '', baseUrl: c.baseUrl || '', apiKey: '', clearKey: false, hasApiKey: Boolean(c.hasApiKey), keyHint: c.keyHint || '' };
+  return { key: newId(), id: c.id || '', savedId: c.id || '', label: c.label || '', baseUrl: c.baseUrl || '', maxConcurrentSessions: c.maxConcurrentSessions == null ? '' : String(c.maxConcurrentSessions), apiKey: '', clearKey: false, hasApiKey: Boolean(c.hasApiKey), keyHint: c.keyHint || '' };
 }
 
 export function modelDraft(m: Partial<ModelEntryView> = {}): ModelDraft {
@@ -129,6 +130,7 @@ export function fromConfig(cfg: ConfigReply): Draft {
     cacheMode: str(cfg.cacheMode, 'auto'),
     timezone: str(cfg.timezone),
     baseUrl: str(cfg.baseUrl),
+    maxConcurrentSessions: str(cfg.maxConcurrentSessions, ''),
     apiKey: '',
     autoTitle: cfg.autoTitle === 'every' ? 'every' : cfg.autoTitle === false ? 'false' : 'true',
     expandCharBudget: str(cfg.expandCharBudget, '8000'),
@@ -157,10 +159,12 @@ const text = (v: unknown) => (v == null ? '' : String(v));
 const num = (v: unknown) => (text(v).trim() === '' ? null : Number(v));
 
 function readConnector(c: ConnectorDraft) {
+  const sessions = c.maxConcurrentSessions.trim();
   return {
     id: c.id.trim(),
     ...(c.label.trim() ? { label: c.label.trim() } : {}),
     baseUrl: c.baseUrl.trim(),
+    ...(sessions !== '' ? { maxConcurrentSessions: Number(sessions) } : {}),
     // undefined keeps the stored key on the server; null clears it.
     ...(c.apiKey ? { apiKey: c.apiKey } : c.clearKey ? { apiKey: null } : {})
   };
@@ -251,7 +255,11 @@ export function buildPatch(d: Draft, { admin, lockedKeys }: { admin: boolean, lo
     Object.assign(patch, {
       // The top-level endpoint only while it is shown; saving it otherwise
       // would bring the card back with nothing on it.
-      ...(d.defaultEndpoint ? { baseUrl: (f.baseUrl || '').trim(), ...(f.apiKey ? { apiKey: f.apiKey } : {}) } : {}),
+      ...(d.defaultEndpoint ? {
+        baseUrl: (f.baseUrl || '').trim(),
+        maxConcurrentSessions: Math.max(0, Math.round(Number(f.maxConcurrentSessions) || 0)),
+        ...(f.apiKey ? { apiKey: f.apiKey } : {})
+      } : {}),
       autoTitle: f.autoTitle === 'every' ? 'every' : f.autoTitle === 'true',
       expandCharBudget: Number(f.expandCharBudget) || 0,
       cache: f.cache === 'true',
