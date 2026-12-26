@@ -559,11 +559,13 @@ main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height:
   content:''; position:absolute; top:.1875rem; left:.1875rem; width:.875rem; height:.875rem;
   border-radius:50%; background:#fff; transition:transform var(--t-fast, .14s);
 }
+/* Drawn over the checkbox, so a click has to pass through it to land. */
+.automation-switch .switch-track, .set-switch .switch-track { pointer-events:none; }
 .automation-switch input:checked + .switch-track, .set-switch input:checked + .switch-track { background:var(--accent); }
 .automation-switch input:checked + .switch-track::after, .set-switch input:checked + .switch-track::after { transform:translateX(1rem); }
 .automation-switch input:focus-visible + .switch-track, .set-switch input:focus-visible + .switch-track { box-shadow:0 0 0 3px var(--accent-soft); }
-.set-switch input:disabled { cursor:default; }
-.set-switch input:disabled + .switch-track { opacity:.5; }
+.automation-switch input:disabled, .set-switch input:disabled { cursor:default; }
+.automation-switch input:disabled + .switch-track, .set-switch input:disabled + .switch-track { opacity:.5; }
 
 /* Inline create/edit form: one column, instructions full width. */
 .automation-editor { display:flex; flex-direction:column; gap:.75rem; }
@@ -2023,7 +2025,8 @@ dialog#settingsDialog::backdrop { background: rgba(0, 0, 0, .62); }
   font-weight: 600;
 }
 .settings-rail-group:first-child { padding-top: .25rem; }
-.settings-body { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+/* clip, not hidden: a closed page rests a little lower (its slide in), which hidden would leave scrollable, header and all. */
+.settings-body { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: clip; }
 /* Each section lays out by the room beside the rail, not the window's width. */
 .settings-body { container-type: inline-size; }
 /* No sidebar toggle over these headers here, so they need no room for one. */
