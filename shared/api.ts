@@ -158,6 +158,8 @@ export interface ModelEntryView {
   tools?: boolean;
   /** Tokens one request may hold; unset: read from the endpoint. */
   contextWindow?: number;
+  /** The MCP servers this model is offered; unset means all (config/models.ts). */
+  mcpServers?: string[];
   /** Older form of images/tools; still read. */
   tags?: string[];
   systemPrompt?: string;
