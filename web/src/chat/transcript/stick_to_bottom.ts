@@ -173,5 +173,5 @@ export function useStickToBottom(scroller: Ref<HTMLElement | undefined>, content
     window.removeEventListener('keydown', onKey);
   });
 
-  return { pinned, pin, toBottom };
+  return { pinned, pin, toBottom, atEnd: () => Boolean(scroller.value && atBottom(scroller.value)) };
 }

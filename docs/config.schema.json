@@ -67,6 +67,13 @@
             "type": "boolean",
             "description": "false: the model is offered no tools. Default true."
           },
+          "mcpServers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The MCP servers (mcp.json names) this model is offered. Unset: all of them. Built-in tools always stay."
+          },
           "tags": {
             "type": "array",
             "items": {
@@ -283,6 +290,13 @@
                 "tools": {
                   "type": "boolean",
                   "description": "false: the model is offered no tools. Default true."
+                },
+                "mcpServers": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The MCP servers (mcp.json names) this model is offered. Unset: all of them. Built-in tools always stay."
                 },
                 "tags": {
                   "type": "array",
@@ -511,6 +525,10 @@
       "description": "false: keep the first message; true: name the chat after its first answer; \"every\": refresh the title after every answer.",
       "x-change": "editable (UI writes it back here)"
     },
+    "progressUpdates": {
+      "type": "boolean",
+      "x-change": "editable (UI writes it back here)"
+    },
     "timezone": {
       "type": "string",
       "x-change": "editable (UI writes it back here)"
@@ -518,6 +536,221 @@
     "theme": {
       "type": "string",
       "x-change": "editable (UI writes it back here)"
+    },
+    "themes": {
+      "type": "array",
+      "x-change": "file-only",
+      "description": "Themes for everyone, from CSS files. Start from the template under Settings > Appearance.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "file"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+            "description": "What `theme` names to make it the default."
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "file": {
+            "type": "string",
+            "description": "Relative to this file's folder."
+          }
+        }
+      }
+    },
+    "assistants": {
+      "type": "array",
+      "x-change": "file-only",
+      "description": "Assistants shared with everyone: an exported assistant file's fields, and an id.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+            "description": "Stable handle: keep it when renaming, so its chats stay with it."
+          },
+          "format": {
+            "const": "tinywebui.assistant"
+          },
+          "version": {
+            "const": 1
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "prompt": {
+            "type": "string",
+            "maxLength": 20000
+          },
+          "avatar": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "tiny",
+                  "emoji",
+                  "image"
+                ]
+              },
+              "color": {
+                "enum": [
+                  "slate",
+                  "blue",
+                  "teal",
+                  "green",
+                  "amber",
+                  "orange",
+                  "rose",
+                  "violet"
+                ]
+              },
+              "emoji": {
+                "type": "string"
+              },
+              "image": {
+                "type": "string",
+                "description": "A data: URL (png, jpeg or webp)."
+              }
+            }
+          },
+          "model": {
+            "type": "string",
+            "description": "A catalog id it always answers with."
+          },
+          "tools": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Server names, tool names or built-in tools; null or unset: all."
+          },
+          "approval": {
+            "enum": [
+              "browse",
+              "ask-writes",
+              "ask-all",
+              "workspace",
+              "never"
+            ]
+          },
+          "memory": {
+            "enum": [
+              "shared",
+              "own"
+            ]
+          },
+          "replyPass": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "noEmDashes": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "screenshots": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "checkIn": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "required": [
+              "time"
+            ],
+            "properties": {
+              "time": {
+                "type": "string",
+                "description": "HH:MM"
+              },
+              "prompt": {
+                "type": "string",
+                "maxLength": 4000
+              }
+            }
+          }
+        }
+      }
+    },
+    "automations": {
+      "type": "array",
+      "x-change": "file-only",
+      "description": "Prompts run on a schedule, each posting into a chat of its own.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "prompt",
+          "cron"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+            "description": "Stable handle: keep it when renaming, so its chats stay with it."
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "prompt": {
+            "type": "string",
+            "maxLength": 12000
+          },
+          "cron": {
+            "type": "string",
+            "description": "minute hour day-of-month month day-of-week"
+          },
+          "timezone": {
+            "type": "string",
+            "description": "IANA zone. Unset: the top-level timezone, else the server's."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "false: paused. Default true."
+          },
+          "user": {
+            "type": "string",
+            "description": "Whose it is, by email or gateway user id. Required with accounts; not used without."
+          }
+        }
+      }
     },
     "toolApproval": {
       "enum": [

@@ -43,10 +43,13 @@ const { isOpen } = usePanel(PANEL.CHAT, {
         <div class="set-grid">
           <div><label for="timezone">Timezone</label>
             <select id="timezone" v-model="draft.form.timezone" :disabled="locked('timezone')"><option value="">Server's timezone</option><option v-for="z in zones" :key="z" :value="z">{{ z }}</option></select>
-            <small>The zone the model is told today's date in.</small></div>
+            <small>Used for the date shared with the model.</small></div>
           <div><label for="askUserTimeoutSeconds">Question timeout (seconds)</label>
             <input id="askUserTimeoutSeconds" v-model="draft.form.askUserTimeoutSeconds" type="number" min="0" max="86400" :disabled="locked('askUserTimeoutSeconds')">
             <small>How long a question from the model waits before it carries on alone. 0 waits until answered. Tool approval is set on the MCP page.{{ session.personal ? ' A role can set its own under People & roles.' : '' }}</small></div>
+          <div><label for="progressUpdates">Progress updates</label>
+            <select id="progressUpdates" v-model="draft.form.progressUpdates" :disabled="locked('progressUpdates')"><option value="false">In the activity details</option><option value="true">In the conversation</option></select>
+            <small>What the model says between tool calls: folded into the activity, or shown between runs with a short progress line every few rounds.</small></div>
           <div v-if="store.admin"><label for="autoTitle">Chat titles</label>
             <select id="autoTitle" v-model="draft.form.autoTitle" :disabled="locked('autoTitle')"><option v-for="[value, label] in AUTO_TITLE_OPTIONS" :key="value" :value="value">{{ label }}</option></select>
             <small>After the first answer names the chat from the whole conversation so far; after every answer refreshes it the same way. The title request sees all your and the assistant's text, shortened to fit when long, and costs one extra request. A manual rename is kept.</small></div>

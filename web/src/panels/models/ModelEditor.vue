@@ -5,6 +5,7 @@
  * defaults for all models, and say what they would inherit.
  */
 import { computed, useId } from 'vue';
+import { useConfig } from '../../stores/config.ts';
 import { CACHE_MODES, CACHE_TTLS, LEVELS, OVERRIDES, REASONING_REPLAY, SECTIONS, SENDS, connectorChoices, ownWord, pickedLevels, sendsWords, type Draft, type ModelDraft, type OverrideSpec } from '../settings/draft.ts';
 
 const props = defineProps<{ draft: Draft, model: ModelDraft, locked: boolean }>();
@@ -43,6 +44,29 @@ function options(spec: OverrideSpec) {
   return v && !list.some(([value]) => value === v) ? [...list, [v, v] as [string, string]] : list;
 }
 const bySection = (section: string) => OVERRIDES.filter((s) => s.section === section);
+
+/* ---------- MCP servers ---------- */
+
+const config = useConfig();
+const servers = computed(() => config.tools?.servers ?? []);
+const known = computed(() => servers.value.map((s) => s.name));
+/** Every server there is, then any this model names that is not there now: shown, so a save never drops it unseen. */
+const serverRows = computed(() => {
+  const mine = props.model.mcpServers ?? [];
+  return [
+    ...servers.value.map((s) => ({ name: s.name, note: s.status === 'ok' ? `${s.tools.length} ${s.tools.length === 1 ? 'tool' : 'tools'}` : s.status === 'disabled' ? 'Turned off for everyone.' : 'Not connected right now.' })),
+    // Until the list is read nothing can be called missing.
+    ...mine.filter((n) => !known.value.includes(n)).map((name) => ({ name, note: config.tools ? 'Not among the MCP servers now.' : '' }))
+  ];
+});
+// Turned off, it starts from what the model has now: every server, to take away from.
+function setAllServers(on: boolean) { props.model.mcpServers = on ? null : [...known.value]; }
+function toggleServer(name: string, on: boolean) {
+  const mine = new Set(props.model.mcpServers ?? []);
+  if (on) mine.add(name); else mine.delete(name);
+  // In the rows' order, so ticking one off and on again is no change to save.
+  props.model.mcpServers = serverRows.value.map((r) => r.name).filter((n) => mine.has(n));
+}
 
 /* ---------- thinking ---------- */
 
@@ -134,18 +158,44 @@ function togglePick(v: string, on: boolean) {
       </div>
     </section>
 
+    <section v-if="model.tools" class="set-group">
+      <header><h3>MCP servers</h3><p>Fewer servers mean a shorter prompt and fewer tools to pick wrongly from. Built-in tools always stay.</p></header>
+      <div class="set-grid">
+        <div>
+          <label :for="fid('mcp-all')">All servers</label>
+          <span class="set-switch">
+            <input :id="fid('mcp-all')" type="checkbox" role="switch" :checked="model.mcpServers === null" :disabled="locked || !config.tools"
+                   @change="setAllServers(checked($event))">
+            <span class="switch-track" />
+          </span>
+          <small>{{ config.toolsError || 'Including ones added later. Turn off to choose.' }}</small>
+        </div>
+        <template v-if="model.mcpServers">
+          <div v-for="(row, i) in serverRows" :key="row.name">
+            <label :for="fid(`mcp-${i}`)">{{ row.name }}</label>
+            <span class="set-switch">
+              <input :id="fid(`mcp-${i}`)" type="checkbox" role="switch" :checked="model.mcpServers.includes(row.name)" :disabled="locked"
+                     @change="toggleServer(row.name, checked($event))">
+              <span class="switch-track" />
+            </span>
+            <small>{{ row.note }}</small>
+          </div>
+        </template>
+      </div>
+    </section>
+
     <template v-for="section in SECTIONS" :key="section">
       <!-- Thinking sits with the other knobs on how the model answers. -->
       <template v-if="section === 'Tools'">
         <section class="set-group">
-          <header><h3>Thinking</h3><p>How hard this model thinks before it answers.</p></header>
+          <header><h3>Reasoning effort</h3></header>
           <div class="set-grid">
             <div>
-              <label :for="fid('level')">Level</label>
+              <label :for="fid('level')">Default level</label>
               <select :id="fid('level')" v-model="model.thinking.level" :disabled="locked">
                 <option v-for="[v, label] in LEVELS" :key="v" :value="v">{{ v === 'provider' ? 'Provider default (send nothing)' : label }}</option>
               </select>
-              <small>What every turn uses unless the person picks another.</small>
+              <small>Used unless someone chooses another level.</small>
             </div>
             <div>
               <label :for="fid('send')">Send it as</label>
@@ -155,7 +205,7 @@ function togglePick(v: string, on: boolean) {
           </div>
         </section>
         <section class="set-group">
-          <header><h3>Levels people may pick</h3><p>Switch on more than one to let people choose from the model menu. With only the default on, the level is fixed.</p></header>
+          <header><h3>Available reasoning levels</h3><p>Offer more than one level to let people choose in the composer.</p></header>
           <div class="set-grid">
             <!-- The default is always one of the choices. -->
             <div v-for="[v, label] in LEVELS" :key="v">
@@ -169,8 +219,9 @@ function togglePick(v: string, on: boolean) {
             </div>
           </div>
         </section>
-        <section v-if="worded.length" class="set-group">
-          <header><h3>What each level sends</h3><p>For an API whose words differ, such as DeepSeek's "disabled" for off. Sent exactly as written.</p></header>
+        <details v-if="worded.length" class="set-group settings-disclosure">
+        <summary><h3>Advanced API mapping</h3></summary>
+          <p>Override the values sent to the provider.</p>
           <div class="set-grid">
             <div v-for="v in worded" :key="v">
               <label :for="fid(`word-${v}`)">{{ levelLabel(v) }}</label>
@@ -179,7 +230,7 @@ function togglePick(v: string, on: boolean) {
               <small>Blank sends "{{ ownWord(v) }}".</small>
             </div>
           </div>
-        </section>
+        </details>
       </template>
       <section class="set-group">
         <header><h3>{{ section }}</h3><p v-if="section === 'Prompt'">Blank fields inherit the defaults for all models.</p></header>

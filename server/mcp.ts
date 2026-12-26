@@ -19,6 +19,7 @@ import { MANIFEST_MIME } from './management.ts';
 import { launchServed, serveProblems, type Served, type ServeSpec } from './mcp_serve.ts';
 import { siteIconsIn } from './files/site_icons.ts';
 import type { SiteIcon } from './store/site_icons.ts';
+import { hiddenToolsProblems, isHidden } from './mcp_hidden.ts';
 
 /** true, false, or decided per call from the arguments. */
 type Flag = boolean | ((args: ToolArgs) => unknown);
@@ -369,7 +370,7 @@ export class McpHub {
   /** Why a server's configuration keeps it from being connected at all; retrying cannot help. */
   problems(name: string, spec: McpServerSpec): string[] {
     return [
-      ...identityProblems(name, spec), ...serveProblems(name, spec),
+      ...identityProblems(name, spec), ...serveProblems(name, spec), ...hiddenToolsProblems(name, spec),
       ...(spec.siteIcons !== undefined && typeof spec.siteIcons !== 'boolean' ? [`siteIcons must be true or false`] : [])
     ];
   }
@@ -429,6 +430,7 @@ export class McpHub {
     }
     const bundledReads = bundledReadOnlyTools(spec);
     for (const t of tools.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (isHidden(spec, t.name)) continue;
       const flat = uniqueName(`${name}${SEP}${t.name}`, this.routes, RESERVED);
       this.routes.set(flat, { server: name, tool: t.name });
       // Both hints, not just readOnly: a read-only tool can still return
@@ -799,9 +801,11 @@ export class McpHub {
    * iterated in the same sorted order used everywhere else so the block, and
    * the prompt prefix built on it, stay stable run to run.
    */
-  instructionsBlock(): string {
+  instructionsBlock(only: string[] | null = null): string {
     const parts: string[] = [];
     for (const name of Object.keys(this.servers).sort()) {
+      // A model scoped to some servers is not told how to use the others.
+      if (only && !only.includes(name)) continue;
       const text = this.clients.get(name)?.getInstructions();
       if (text) parts.push(`## ${name}\n${text}`);
     }
@@ -841,14 +845,18 @@ export class McpHub {
    * reach a tool the model was not given (one switched off, say), and such
    * a tool cannot make a bare name ambiguous either. A name that is already
    * a tool's flat name (MCP or built-in) is returned as it is, exactly as
-   * call() would route it.
+   * call() would route it, if it was offered: a model can know the full name
+   * of one that was not, from earlier turns another model ran in the chat.
    * Callers resolve before the approval policy, so a bare name is approved --
    * and "always allow" saved -- under the full name, and a name that is no
    * tool is never put to the user.
    */
   resolve(name: string, offered: Iterable<string> | null = null): { name: string } | { error: string } {
-    if (this.locals.has(name) || this.routes.has(name)) return { name };
     const allowed = offered ? new Set(offered) : null;
+    if (this.locals.has(name) || this.routes.has(name)) {
+      return !allowed || allowed.has(name) ? { name }
+        : { error: `Error: the tool "${name}" is not available in this turn, so it was not called.` };
+    }
     const matches = [...this.routes].filter(([flat, route]) => (!allowed || allowed.has(flat))
       && (route.tool === name || flat.endsWith(`${SEP}${name}`))).map(([flat]) => flat);
     if (matches.length === 1) return { name: matches[0] };

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { watch, existsSync, type FSWatcher } from 'node:fs';
@@ -6,11 +7,13 @@ import { dirname } from 'node:path';
 
 import { createConfigSource, LockedError, ConfigError, configProblems, redactSecrets, type Config, type ConfigOptions, type ConfigSource, type McpServers } from './config/config.ts';
 import { ProviderWatch, PROVIDER_WATCH_INTERVAL_MS } from './config/provider_watch.ts';
+import { syncDeclared, themeFileProblems } from './config/declared.ts';
 import { McpHub, missingCommand, type Principal } from './mcp.ts';
 import { serversIdentityProblems, claimValue, LOCAL_PRINCIPAL } from './access/mcp_identity.ts';
 import { isClosed, findEntry, effectiveConfig } from './config/models.ts';
 import { Store, SCHEMA_VERSION } from './store/index.ts';
 import { fingerprint, featuresFor, modelsFor, customizeFor, roleSettingsFor, SECRET_KEYS } from './access/policy.ts';
+import { ensureSetupCode } from './access/setup_code.ts';
 import { applyAccessPolicy } from './access/auth.ts';
 import { audit } from './audit.ts';
 import { logger } from './log.ts';
@@ -115,7 +118,7 @@ const VERSION = JSON.parse(await readFile(new URL('../package.json', import.meta
  * permission are the same table, so a route cannot ship without a decision
  * about who may use it. First match wins.
  */
-function routeTable(app: App): Route[] {
+function routeTable(app: App, setupCodeRequired = () => false): Route[] {
   // What route groups may ask for. Each group's signature names the part it
   // uses; config and hub change at runtime, so they are read through
   // accessors rather than captured.
@@ -131,7 +134,7 @@ function routeTable(app: App): Route[] {
     providerHealth: () => app.providerHealth(), configFor: (auth) => app.configFor(auth)
   };
   return [
-    ...authRoutes(deps), ...settingsRoutes(deps), ...mcpRoutes(deps), ...libraryRoutes(deps),
+    ...authRoutes(deps, setupCodeRequired), ...settingsRoutes(deps), ...mcpRoutes(deps), ...libraryRoutes(deps),
     ...automationRoutes(deps), ...documentRoutes(deps), ...imageRoutes(deps), ...faviconRoutes(deps), ...outputRoutes(deps), ...assistantRoutes(deps), ...chatRoutes(deps), ...adminRoutes(deps),
     ...integrationsRoutes(deps), ...themeRoutes(deps), ...transferRoutes(deps)
   ];
@@ -157,6 +160,7 @@ export async function start({ port = 7777, host = '127.0.0.1', providerWatch: wa
   const source = createConfigSource(sourceOpts);
   const initial = source.load();
   const problems = configProblems(initial);
+  if (!problems.length) problems.push(...themeFileProblems(initial.themes, source.dataDir()));
   if (problems.length) throw new Error(problems.join('\n'));
   if (initial.authMode === 'local' && !LOOPBACK_BINDS.includes(host)) {
     throw new Error("authMode 'local' is limited to loopback; use multiuser or a trusted-header gateway for network access");
@@ -426,6 +430,23 @@ export async function start({ port = 7777, host = '127.0.0.1', providerWatch: wa
         executionMode: 'sequential'
       });
 
+  // The rows the config file declares follow it: at start, on reload, and every
+  // minute, which is when an automation's owner may have got their account, or
+  // its chat been deleted.
+  let waitingFor = '';
+  const followDeclared = () => {
+    const { changed, waiting } = syncDeclared(store, app.cfg);
+    if (waiting.join() !== waitingFor && waiting.length) log.warn(`automations waiting for their user's account: ${waiting.join(', ')}`);
+    waitingFor = waiting.join();
+    if (changed) scheduler.arm();
+  };
+  followDeclared();
+  const declaredTimer = setInterval(() => {
+    if (!app.cfg.automations.length) return;
+    try { followDeclared(); } catch (err) { log.error(`could not apply the config's automations: ${err.message}`); }
+  }, 60_000);
+  declaredTimer.unref();
+
   const initialServers = source.loadMcpServers();
   app.hub = await connectHub(initialServers);
   // What mcp.json said when the hub was last (re)built, so a reload can tell
@@ -455,13 +476,19 @@ export async function start({ port = 7777, host = '127.0.0.1', providerWatch: wa
   log.info(`policy: ${fingerprint(app.cfg, source.loadMcpServers())} (fingerprint)`);
   if (!pageBuilt()) log.warn('page:   not built, the API alone is up: run `npm run build:web` (or `npm run dev:web` for development)');
 
-  const routes = routeTable(app);
+  const setupCodeRequired = () => !LOOPBACK_BINDS.includes(host) || app.cfg.trustedProxyCidrs.length > 0;
+  if (app.cfg.authMode === 'multiuser' && setupCodeRequired() && !store.users.localCount()) {
+    ensureSetupCode(source.dbPath(initial));
+    log.info('Administrator setup requires a code. Read it with tinywebui users setup-code.');
+  }
+  const routes = routeTable(app, setupCodeRequired);
 
   const server = createServer(async (req, res) => {
     try {
       for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
       const url = new URL(req.url || '/', 'http://x');
       const { pathname } = url;
+      if (pathname.startsWith('/api/')) res.setHeader('cache-control', 'no-store');
       if (badHost(req, app.cfg)) {
         audit('request.bad_host_rejected', { host: String(req.headers.host).slice(0, 100), path: pathname });
         return json(res, 403, { error: 'unknown host' });
@@ -499,7 +526,13 @@ export async function start({ port = 7777, host = '127.0.0.1', providerWatch: wa
     } catch (err) {
       if (err instanceof HttpError && err.status === 413) req.resume?.();
       const status = err instanceof HttpError ? err.status : err instanceof LockedError ? 409 : err instanceof ConfigError ? 400 : 500;
-      if (!res.headersSent) json(res, status, { error: err.message });
+      if (status === 500) {
+        const requestId = randomUUID();
+        const stack = err instanceof Error ? err.stack?.split('\n').filter((line: string) => /^    at /.test(line)).slice(0, 5) : undefined;
+        log.error(`request ${requestId} failed (${req.method}): ${stack?.map((line: string) => line.trim()).join(' | ') || 'no stack'}`);
+        if (!res.headersSent) json(res, status, { error: 'Internal server error', requestId });
+        else res.end();
+      } else if (!res.headersSent) json(res, status, { error: err.message });
       else res.end();
     }
   }) as TinyServer;
@@ -538,6 +571,7 @@ export async function start({ port = 7777, host = '127.0.0.1', providerWatch: wa
       return false;
     }
     const problems = configProblems(next);
+    if (!problems.length) problems.push(...themeFileProblems(next.themes, source.dataDir()));
     if (next.authMode !== app.cfg.authMode) problems.push('authMode changes need a restart');
     if (JSON.stringify(next.retrieval) !== JSON.stringify(app.cfg.retrieval)) problems.push('retrieval changes need a restart');
     if (problems.length) {
@@ -551,6 +585,7 @@ export async function start({ port = 7777, host = '127.0.0.1', providerWatch: wa
     if (before === after && !mcpChanged) return true; // our own write, or a no-op save
     app.cfg = next;
     if (externalIdentity(next.authMode)) applyAccessPolicy(store, next);
+    followDeclared();
     if (mcpChanged) await app.swapHub(servers);
     scheduler.arm();
     log.info(`reloaded (${reason}): policy ${after}`);
@@ -605,6 +640,7 @@ export async function start({ port = 7777, host = '127.0.0.1', providerWatch: wa
     const closed = new Promise((resolve) => server.close(resolve));
     server.closeIdleConnections();
     scheduler.stop();
+    clearInterval(declaredTimer);
     clearTimeout(reloadTimer);
     for (const w of watchers) w.close();
     process.off('SIGHUP', onHup);

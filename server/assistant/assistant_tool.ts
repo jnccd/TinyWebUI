@@ -5,6 +5,7 @@
  * it reaches only the person's own: a shared assistant is the workspace's,
  * changed on its page by someone who may.
  */
+import { CONFIG_OWNED } from '../store/assistants.ts';
 import { APPROVAL_PRESETS, AVATAR_COLORS, MEMORY_MODES, type AssistantDef } from '../../shared/assistant.ts';
 import { checkDefinition, accessProblems } from './definition.ts';
 import { updateAssistant, type AssistantDefaults } from './assistant.ts';
@@ -76,7 +77,7 @@ export interface AssistantToolDeps {
 }
 
 const line = (a: { id: string; shared: boolean; builtin: string | null; def: AssistantDef }) =>
-  `- ${a.def.name} (id ${a.id}${a.builtin ? ', built in' : a.shared ? ', shared' : ', yours'})${a.def.description ? `: ${a.def.description}` : ''}`
+  `- ${a.def.name} (id ${a.id}${a.builtin === CONFIG_OWNED ? ', set in the config file' : a.builtin ? ', built in' : a.shared ? ', shared' : ', yours'})${a.def.description ? `: ${a.def.description}` : ''}`
   + `; tools: ${a.def.tools ? a.def.tools.join(', ') || 'none' : 'all'}; memory: ${a.def.memory ?? 'shared'}`;
 
 export function callManageAssistant(args: ToolArgs, { store, cfg, roleOf, isRunning, automations, rearm, userId = null }: AssistantToolDeps & Pick<ToolContext, 'userId'>): string {
@@ -101,6 +102,7 @@ export function callManageAssistant(args: ToolArgs, { store, cfg, roleOf, isRunn
   const id = String(args?.id ?? '');
   const found = store.assistants.get(id, owner);
   if (!found) return `Error: no assistant with id "${id}"; list them first.`;
+  if (found.builtin === CONFIG_OWNED) return `Error: ${found.def.name} is set in the config file, so it can only be changed there.`;
   if (found.shared || found.builtin) return `Error: ${found.def.name} is shared with the workspace; only its page in the app can change it.`;
   if (action === 'delete') {
     const thread = store.chats.findThread(found.id, owner);

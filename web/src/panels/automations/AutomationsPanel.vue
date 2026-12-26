@@ -45,14 +45,14 @@ function goTo(chatId: string) { close(); chat.openChat(chatId); }
 // The switch saves on its own: pausing should not need the editor.
 async function setEnabled(a: AutomationView, on: boolean) {
   busy.value.add(a.id);
-  try { await api.patch(url(a), { enabled: on }); } catch (err) { alert(err.message); }
+  try { await api.patch<void>(url(a), { enabled: on }); } catch (err) { alert(err.message); }
   busy.value.delete(a.id);
   await load();
 }
 
 async function runNow(a: AutomationView) {
   busy.value.add(a.id);
-  try { await api.post(url(a, '/trigger')); } catch (err) { busy.value.delete(a.id); alert(err.message); return; }
+  try { await api.post<void>(url(a, '/trigger')); } catch (err) { busy.value.delete(a.id); alert(err.message); return; }
   busy.value.delete(a.id);
   goTo(a.chatId);
 }
@@ -74,7 +74,6 @@ onBeforeUnmount(() => clearInterval(timer));
     <div class="panel-head"><h2>Automations</h2></div>
     <div class="automation-content">
       <div v-if="snapshot.automations.length && openForm !== 'new'" class="page-toolbar">
-        <span class="page-toolbar-note">{{ snapshot.automations.length }} automation{{ snapshot.automations.length === 1 ? '' : 's' }}</span>
         <span class="grow" />
         <button class="primary" type="button" @click="openForm = 'new'">New automation</button>
       </div>
@@ -95,15 +94,15 @@ onBeforeUnmount(() => clearInterval(timer));
               <h3>{{ a.name }}</h3>
               <p class="automation-schedule-line" :title="`cron: ${a.cron}`">{{ describeCron(a.cron) }} · {{ a.timezone }}</p>
             </div>
-            <label class="automation-switch" :title="a.enabled ? 'Enabled: click to pause' : 'Paused: click to enable'">
-              <input type="checkbox" :checked="a.enabled" :disabled="busy.has(a.id)" :aria-label="`${a.name} enabled`"
+            <label class="automation-switch" :title="a.fromConfig ? 'Set in the config file' : a.enabled ? 'Enabled: click to pause' : 'Paused: click to enable'">
+              <input type="checkbox" :checked="a.enabled" :disabled="a.fromConfig || busy.has(a.id)" :aria-label="`${a.name} enabled`"
                      @change="setEnabled(a, ($event.target as HTMLInputElement).checked)">
               <span class="switch-track" />
             </label>
           </div>
           <div class="automation-facts">
             <span :title="a.nextRunAt ? absolute(a.nextRunAt) : undefined">
-              {{ a.enabled ? (a.nextRunAt ? `Next ${relative(a.nextRunAt)}` : 'Not scheduled') : 'Paused' }}
+              {{ a.enabled ? (a.nextRunAt ? `Next run ${relative(a.nextRunAt)}` : 'Not scheduled') : 'Paused' }}
             </span>
             <span class="automation-last">Last run <StatusPill :status="a.lastStatus" />
               <span v-if="a.lastRunAt" :title="absolute(a.lastRunAt)">{{ relative(a.lastRunAt) }}</span></span>
@@ -115,7 +114,8 @@ onBeforeUnmount(() => clearInterval(timer));
                :title="expanded.has(a.id) ? 'Click to collapse' : 'Click to show the full instructions'" @click="togglePreview(a.id)">{{ a.prompt }}</p>
             <div class="automation-actions">
               <button type="button" :disabled="busy.has(a.id)" @click="runNow(a)">{{ busy.has(a.id) ? 'Starting…' : 'Run now' }}</button>
-              <button type="button" @click="openForm = a.id">Edit</button>
+              <span v-if="a.fromConfig" class="field-hint">Set in the config file</span>
+              <button v-else type="button" @click="openForm = a.id">Edit</button>
               <span class="grow" />
               <RunHistory :automation-id="a.id" @open-chat="goTo(a.chatId)" />
             </div>

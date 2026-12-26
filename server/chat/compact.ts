@@ -193,10 +193,10 @@ export function planWindow(rows: MessageRow[], { maxTokens, targetTokens, keepTu
  * first remaining message so the model knows the conversation did not start
  * there. Pure and deterministic, so every rebuild sends the same bytes.
  */
-export function windowRows(rows: MessageRow[], windowSeq: number, { summarized = false } = {}): MessageRow[] {
+export function windowRows(rows: MessageRow[], windowSeq: number, { summarized = false, omitted = 0 } = {}): MessageRow[] {
   if (!(windowSeq >= 0)) return rows;
   const kept = rows.filter((r) => r.seq >= windowSeq);
-  const dropped = rows.length - kept.length;
+  const dropped = omitted + rows.length - kept.length;
   if (!dropped || !kept.length || kept[0].role !== 'user') return kept;
   const note = `[Earlier conversation omitted: ${dropped} message${dropped === 1 ? '' : 's'} before this`
     + ' point were removed to keep the conversation within the context window. '

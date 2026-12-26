@@ -3,12 +3,14 @@ import { basename, resolve, dirname } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { FILE_ONLY, mergeAccess, keyClass, validateConfig, type AccessConfig } from '../access/policy.ts';
 import { modelProblems, connectorProblems, labelFor, flattenCatalog, nestCatalog, hasEndpoint, defaultModel, REASONING_REPLAY, type Connector, type ModelEntry } from './models.ts';
+import { declaredProblems, type DeclaredAssistant, type DeclaredAutomation, type DeclaredTheme } from './declared.ts';
 import { logger } from '../log.ts';
 import type { CacheMode, ExtraBody, ReasoningReplay, ThinkingLevel, ThinkingSend } from '../harness/types.ts';
 import { AUTH_MODES, AUTO_TITLE_MODES, CACHE_MODES, CACHE_TTLS, TOOL_APPROVALS, hasAccounts, type AutoTitleMode, type CacheTtl, type ToolApproval } from '../../shared/settings.ts';
 import { applySecrets, extractSecrets, mergeSecrets, refProblems, takeSecrets, type Secrets } from './secrets.ts';
 import { serversIdentityProblems, type IdentitySpec } from '../access/mcp_identity.ts';
 import { serveProblems, type ServeSpec } from '../mcp_serve.ts';
+import { hiddenToolsProblems } from '../mcp_hidden.ts';
 import { TINYCONTEXT, TINYSEARCH, SHOWN } from './bundled.ts';
 import type { McpServerGroup } from '../../shared/api.ts';
 
@@ -66,8 +68,12 @@ export interface Config {
   /** A single tool result above this estimate is stubbed as it arrives; 0 leaves it to context pressure. */
   toolResultCompactionTokens: number;
   autoTitle: AutoTitleMode;
+  progressUpdates: boolean;
   timezone: string;
   theme: string;
+  themes: DeclaredTheme[];
+  assistants: DeclaredAssistant[];
+  automations: DeclaredAutomation[];
   toolApproval: ToolApproval;
   confirmTools: string[];
   autoApproveTools: string[];
@@ -142,6 +148,8 @@ export interface McpServerSpec {
   /** The admin's word that this server's site icons may be shown to everyone (see siteIconsTrusted in mcp.ts). */
   siteIcons?: boolean;
   disabled?: boolean;
+  /** This server's tools never offered, by the server's own names (see mcp_hidden.ts). */
+  hiddenTools?: string[];
   [key: string]: unknown;
 }
 export type McpServers = Record<string, McpServerSpec>;
@@ -287,13 +295,27 @@ export const DEFAULTS: Omit<Config, 'access'> = {
   // Name a chat with the chat's model from the conversation so far. 'every'
   // refreshes it after every answer; false keeps the first message.
   autoTitle: true,
+  // What the model says between tool calls, shown between folded runs of work;
+  // the model is also asked to report progress every few rounds of a long task.
+  progressUpdates: false,
   // IANA zone the model is told the date in (and uses for automations). Empty
   // means the server's own zone.
   timezone: '',
   // The theme everyone sees unless their role may pick their own
   // (access.customize 'theme'): '' for the plain look, a built-in's id from
-  // web/public/themes/manifest.json, or the id of a theme imported for everyone.
+  // web/public/themes/manifest.json, or the id of a theme imported for everyone
+  // or declared in `themes`.
   theme: '',
+  // Declared here rather than made in the page (see config/declared.ts): the
+  // file owns them, so the page shows them and cannot change them.
+  //   themes       [{ id, name, file }]: a CSS file beside this one, for everyone
+  //   assistants   [{ id, name, prompt, ... }]: an assistant file's fields, shared
+  //   automations  [{ id, name, prompt, cron, timezone?, enabled?, user? }]:
+  //                each posts into a chat of its own; `user` (an email or a
+  //                gateway user id) says whose it is, once there are accounts
+  themes: [],
+  assistants: [],
+  automations: [],
   // Which tool calls wait for the user (see server/config/approval.js).
   //   'writes'  ask before any call not declared read-only (default)
   //   'all'     ask before every call
@@ -789,7 +811,7 @@ export function createConfigSource(opts: ConfigOptions = {}) {
           throw new Error(`"${name}" needs either "command" (stdio) or "url" (http)`);
         }
       }
-      const identity = [...serversIdentityProblems(servers), ...Object.entries(servers).flatMap(([n, s]) => serveProblems(n, s))];
+      const identity = [...serversIdentityProblems(servers), ...Object.entries(servers).flatMap(([n, s]) => [...serveProblems(n, s), ...hiddenToolsProblems(n, s)])];
       if (identity.length) throw new Error(identity.join('; '));
       // Headers and env here can hold tokens: owner-only, like the config.
       writeAtomic(mcpFile, text.endsWith('\n') ? text : text + '\n');
@@ -935,7 +957,7 @@ export function configProblems(raw: Record<string, any>): string[] {
       : got === want;
     if (!ok) problems.push(`${key} must be ${want === 'null' ? 'a number or null' : `a${want === 'array' || want === 'object' ? 'n' : ''} ${want}`} (got ${got})`);
   }
-  return [...problems, ...connectorProblems(cfg), ...modelProblems(cfg), ...validateConfig(cfg), ...refProblems(cfg)];
+  return [...problems, ...connectorProblems(cfg), ...modelProblems(cfg), ...declaredProblems(cfg), ...validateConfig(cfg), ...refProblems(cfg)];
 }
 
 // Only the knobs the UI is allowed to change. Secrets stay server-side.
@@ -949,7 +971,7 @@ export const WRITABLE = new Set([
   // send these (see SECRET_PATCH_KEYS in policy.js); keys are write-only.
   'baseUrl', 'apiKey', 'maxConcurrentSessions', 'models', 'connectors',
   'compactionSummaryTokens', 'compactionPadding', 'compactionTargetPercent', 'toolResultCompactionTokens',
-  'autoTitle', 'expandCharBudget', 'cache', 'reasoningReplay', 'extraBody'
+  'autoTitle', 'progressUpdates', 'expandCharBudget', 'cache', 'reasoningReplay', 'extraBody'
 ]);
 
 // A short tail is enough to tell two keys apart in a list; short keys show none.
@@ -972,7 +994,8 @@ export function redactSecrets(patch: Record<string, any>): Record<string, any> {
 }
 
 export function publicConfig(cfg: Config) {
-  const { apiKey, authPassword, sessionSecret, googleClientSecret, connectors, ...rest } = cfg;
+  // Declared items reach the page through their own routes, each to who may see it: a prompt here would reach everyone.
+  const { apiKey, authPassword, sessionSecret, googleClientSecret, connectors, themes: _t, assistants: _a, automations: _m, ...rest } = cfg;
   return {
     ...rest,
     connectors: (Array.isArray(connectors) ? connectors : []).map(({ apiKey: key, ...c }) => ({ ...c, hasApiKey: Boolean(key), keyHint: keyHint(key) })),

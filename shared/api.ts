@@ -23,6 +23,7 @@ export interface MeReply {
   authMode: AuthMode;
   /** A fresh multiuser installation: the sign-in page creates the administrator. */
   needsSetup: boolean;
+  setupCodeRequired: boolean;
   /** The sign-in page offers "Request access". */
   canRequest: boolean;
   logoutUrl: string;
@@ -211,14 +212,16 @@ export interface ModelEntryView {
   discovered?: boolean;
   images?: boolean;
   tools?: boolean;
+  /** Tokens one request may hold; unset: read from the endpoint. */
+  contextWindow?: number;
+  /** The MCP servers this model is offered; unset means all (config/models.ts). */
+  mcpServers?: string[];
   /** Older form of images/tools; still read. */
   tags?: string[];
   systemPrompt?: string;
   temperature?: number | null;
   maxTokens?: number | null;
   maxToolRounds?: number;
-  /** The model's context window in tokens, as its endpoint reports it. */
-  contextWindow?: number;
   cacheMode?: CacheMode;
   cacheTtl?: CacheTtl;
   extraBody?: Record<string, unknown>;
@@ -254,6 +257,8 @@ export interface AssistantListing {
   shared: boolean;
   /** The app's own (Tiny): editable, never deleted. */
   builtin: boolean;
+  /** Declared in the config file, which alone changes it. */
+  fromConfig: boolean;
   editable: boolean;
   deletable: boolean;
   /** The model it always answers with, or null for the composer's pick. */
@@ -261,6 +266,8 @@ export interface AssistantListing {
   /** This person's thread with it, once they have opened it. */
   chatId: string | null;
   unread: boolean;
+  unreadCount: number;
+  unreadThrough: number;
   running: boolean;
   /** The newest message in the thread, quoted to one line. */
   last: { text: string; at: number | null; from: 'you' | 'assistant' } | null;
@@ -317,6 +324,7 @@ export interface ConfigReply {
   toolResultCompactionTokens?: number;
   /** true: after the first answer; 'every': after every answer; false: the first message. */
   autoTitle?: AutoTitleMode;
+  progressUpdates?: boolean;
   assistantEnabled?: boolean;
   assistantModel?: string;
   assistantPrompt?: string;
@@ -503,6 +511,17 @@ export interface AdminConnectorsReply {
 
 export interface DocumentTextReply { filename: string, mime: string | null, content: string }
 
+/** The recent sidebar page and unread totals for the whole workspace scope. */
+export interface ChatListReply {
+  chats: {
+    id: string; title: string; folder: string | null; updated_at: number; running: boolean;
+    unread: boolean; unreadThrough: number; parent_id: string | null; pinned_at: number | null;
+  }[];
+  unreadCount: number;
+  unreadFolders: Record<string, number>;
+  unreadByChat: Record<string, number>;
+}
+
 /* ---------- usage: GET /api/usage ---------- */
 
 /** Where a share of a request's tokens went (harness/attribution.ts), summed over requests. */
@@ -570,7 +589,30 @@ export interface UsageStatistics {
   tools: { name: string, calls: number }[];
 }
 
+export const USAGE_GROUPS = ['conversation', 'assistant', 'activity', 'model', 'provider', 'request', 'date'] as const;
+export type UsageGroup = (typeof USAGE_GROUPS)[number];
+export type UsageActivity = 'chat' | 'assistant';
+export type UsageRequest = 'reply' | 'title' | 'checkpoint';
+export interface UsageAmount {
+  requests: number;
+  priced: number;
+  input: number;
+  output: number;
+  cached: number;
+  cost: number | null;
+}
+export interface UsageBreakdown extends UsageAmount { key: string; label: string }
+export interface UsageReport {
+  total: UsageAmount;
+  background: UsageAmount;
+  timeline: UsageBreakdown[];
+  breakdown: UsageBreakdown[];
+  breakdownCount: number;
+  choices: Record<'conversation' | 'assistant' | 'model' | 'provider', { key: string; label: string }[]>;
+}
+
 export interface UsageReply {
+  report?: UsageReport;
   days: DayUsage[];
   statistics: UsageStatistics;
 }
@@ -603,6 +645,8 @@ export interface AutomationView {
   lastStatus: string | null;
   lastResult: string | null;
   source: string;
+  /** Declared in the config file, which alone changes it. */
+  fromConfig: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -637,3 +681,66 @@ export interface ImportReply {
   theme: string | null;
   notes: string[];
 }
+
+export interface ChatDocument { id: string; filename: string; char_len: number }
+export interface ChatImage { filename?: string; mime: string; data?: string; dataBase64?: string; messageId?: number; index?: number }
+export interface ChatQueueItem { id: string; kind: string; content: string }
+export interface ChatTask { id?: string; title: string; status: string }
+export interface ChatOrigin { type: string; name?: string; trigger?: string; cron?: string; timezone?: string; prompt?: string }
+export interface StoredChatMessage {
+  role: string;
+  seq?: number;
+  content?: string | null;
+  reasoning?: string | null;
+  tool_calls?: { id: string; function: { name: string; arguments?: string } }[];
+  tool_call_id?: string;
+  usage?: Record<string, unknown> | null;
+  compacted?: boolean;
+  images?: ChatImage[];
+  origin?: ChatOrigin | null;
+  reactions?: { assistant?: string; user?: string };
+  at?: number;
+}
+export interface ChatHistoryPage { start: number; end: number; hasEarlier: boolean; hasLater: boolean }
+export interface ChatDetailReply {
+  id: string;
+  title: string;
+  kind: string | null;
+  assistantId: string | null;
+  folder: string | null;
+  epoch: number;
+  messages: StoredChatMessage[];
+  page?: ChatHistoryPage;
+  running: boolean;
+  unreadThrough: number;
+  firstUnreadSeq: number | null;
+  queued: ChatQueueItem[];
+  tasks: ChatTask[];
+  documents: ChatDocument[];
+}
+export interface ChatQuestionsReply { seqs: number[] }
+export interface ChatQueueReply { ok: true; items: ChatQueueItem[] }
+export interface ChatForkReply { chat: { id: string; title: string; parent_id: string | null }; documents: number }
+export interface ChatRenameReply { title: string; pinned: boolean }
+export interface FoldersReply { folders: string[]; prompts: Record<string, string> }
+export interface FolderReply { folder: string }
+export interface SearchReply { results: SearchHitView[] }
+export interface DocumentLibraryReply {
+  documents: (ChatDocument & { mime: string | null; created_at: number; chatId: string; chatTitle: string })[];
+}
+export interface DocumentUploadReply { document: ChatDocument; chatId: string }
+/** `fromConfig`: a file the config names, so not one to delete here. */
+export interface CustomThemeView { id: string; name: string; shared: boolean; fromConfig: boolean }
+export interface ThemesReply {
+  default: string;
+  choice: string | null;
+  canChoose: boolean;
+  canShare: boolean;
+  multiUser: boolean;
+  custom: CustomThemeView[];
+}
+export interface ModelsReply { models: { id: string; name: string | null }[]; supported: boolean; catalog?: boolean; restricted?: boolean; error?: string }
+export interface ConnectorTestReply { ok: boolean; error?: string; status?: number; models?: number | null }
+
+export interface ChatOutlineReply { questions: { seq: number; text: string | null }[] }
+export interface ChatArtifactsReply { images: ChatImage[]; outputs: OutputSummary[] }

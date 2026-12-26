@@ -66,6 +66,7 @@ watch(() => chat.replyTo, (r) => { if (r) nextTick(() => input.value?.focus()); 
 function onKey(e: KeyboardEvent) {
   if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
   e.preventDefault();
+  if (chat.uploading && !e.altKey) return;
   if (e.altKey && chat.busy) chat.holdInput();
   else chat.send();
 }

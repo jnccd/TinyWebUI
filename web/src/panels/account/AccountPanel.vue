@@ -4,6 +4,7 @@
  * accounts only), and their own instructions (when an admin lets people set
  * them). Each saves on its own; none is part of the shared settings draft.
  */
+import { useConfirmation } from '../../stores/confirmation.ts';
 import { computed, ref } from 'vue';
 import { api } from '../../core/api.ts';
 import { useSession } from '../../stores/session.ts';
@@ -34,7 +35,7 @@ async function saveUsername() {
   nameBusy.value = true;
   nameMsg.value = '';
   try {
-    await api.post('/api/me/name', { name: username.value.trim() });
+    await api.post<void>('/api/me/name', { name: username.value.trim() });
     await session.loadAccess();
     loadUsername();
     nameMsg.value = 'saved';
@@ -58,7 +59,7 @@ async function saveInstructions() {
   busy.value = true;
   msg.value = '';
   try {
-    await api.post('/api/me/prefs', { instructions: instructions.value.trim() || null });
+    await api.post<void>('/api/me/prefs', { instructions: instructions.value.trim() || null });
     await session.loadAccess();
     loadInstructions();
     msg.value = 'saved';
@@ -87,7 +88,7 @@ async function changePassword() {
   if (pw.value.next !== pw.value.confirm) { pwMsg.value = 'The two new passwords do not match.'; return; }
   pwBusy.value = true;
   try {
-    await api.post('/api/me/password', { current: pw.value.current, password: pw.value.next });
+    await api.post<void>('/api/me/password', { current: pw.value.current, password: pw.value.next });
     pw.value = { current: '', next: '', confirm: '' };
     pwMsg.value = 'Password changed. Your other sessions were signed out.';
     pwOk.value = true;
@@ -116,14 +117,14 @@ const { isOpen } = usePanel(PANEL.ACCOUNT, {
           <span class="pw-msg" :class="{ ok: nameMsg === 'saved' }" role="status">{{ nameMsg }}</span></div>
       </form>
       <form v-if="canInstruct" class="set-group mine" @submit.prevent="saveInstructions">
-        <header><h3>My instructions</h3><p>Added after the system prompt on your chats only.</p></header>
+        <header><h3>Personal instructions</h3><p>Applied to your chats after the system prompt.</p></header>
         <textarea v-model="instructions" rows="5" maxlength="4000" aria-label="My instructions" />
         <div class="pw-actions"><button class="primary" type="submit" :disabled="busy || !dirty">Save instructions</button>
           <span class="pw-msg" :class="{ ok: msg === 'saved' }" role="status">{{ msg }}</span></div>
       </form>
       <!-- Local accounts only; behind a gateway (SSO) there is no password here to change. -->
       <form v-if="ownPassword" class="set-group mine" @submit.prevent="changePassword">
-        <header><h3>Password</h3><p>At least {{ session.me.passwordMin }} characters. Changing it signs out your other sessions.</p></header>
+        <header><h3>Change password</h3><p>At least {{ session.me.passwordMin }} characters. Changing it signs out your other sessions.</p></header>
         <!-- Tells password managers whose password this is; without it they guess, and fill the chat search. -->
         <input type="text" autocomplete="username" :value="session.me.user?.email || ''" hidden>
         <div class="set-grid">

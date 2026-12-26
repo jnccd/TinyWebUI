@@ -1,3 +1,4 @@
+import type { CustomThemeView, ThemesReply } from '../../../shared/api.ts';
 /**
  * Themes. Built-in ones are a folder drop under web/public/themes (served at
  * /themes): a CSS file that reassigns the palette, and optionally a scenery
@@ -15,7 +16,7 @@ import { computed, ref } from 'vue';
 import { api } from '../core/api.ts';
 
 export type ThemeDef = { id: string, name: string, file: string, js?: string };
-export type CustomTheme = { id: string, name: string, shared: boolean };
+export type CustomTheme = { id: string, name: string, shared: boolean, fromConfig: boolean };
 /** GET /api/themes. */
 export type ThemesState = {
   default: string,
@@ -37,7 +38,7 @@ const CHOICE = 'tinywebui.theme';
 // Scenery is a module inside a theme folder, never a path from anywhere else.
 const SCENE_PATH = /^[\w-]+\/[\w.-]+\.js$/;
 // What a remembered theme may load from: the built-ins or an imported theme's CSS.
-const THEME_HREF = /^\/(themes\/[\w-]+\/[\w.-]+\.css|api\/themes\/t-[0-9a-f]{8}\.css)$/;
+const THEME_HREF = /^\/(themes\/[\w-]+\/[\w.-]+\.css|api\/themes\/[a-z0-9][a-z0-9-]{0,63}\.css)$/;
 
 function readLocal(key: string): string | null {
   try { return localStorage.getItem(key); } catch { return null; }
@@ -149,7 +150,7 @@ export const useTheme = defineStore('theme', () => {
 
   /** Reads who may pick what from the server and puts the right theme on the page. */
   async function load() {
-    const [state] = await Promise.all([api.get('/api/themes').catch(() => null), readBuiltIns()]);
+    const [state] = await Promise.all([api.get<ThemesReply>('/api/themes').catch(() => null), readBuiltIns()]);
     server.value = state;
     await applyEffective();
   }
@@ -157,7 +158,7 @@ export const useTheme = defineStore('theme', () => {
   /** The person's own pick: null to follow the default, '' the plain look. Throws with the server's reason. */
   async function pick(id: string | null) {
     if (server.value?.multiUser) {
-      await api.post('/api/me/theme', { theme: id });
+      await api.post<void>('/api/me/theme', { theme: id });
       server.value.choice = id;
     } else {
       localPick.value = id;
@@ -168,7 +169,7 @@ export const useTheme = defineStore('theme', () => {
 
   /** The admin's default for everyone. */
   async function setDefault(id: string) {
-    await api.post('/api/config', { theme: id });
+    await api.post<void>('/api/config', { theme: id });
     if (server.value) server.value.default = id;
     await applyEffective();
   }
@@ -181,13 +182,13 @@ export const useTheme = defineStore('theme', () => {
 
   async function importFile(file: File, shared: boolean): Promise<CustomTheme> {
     const css = await file.text();
-    const created: CustomTheme = await api.post('/api/themes', { name: nameFromFile(css, file.name), css, shared });
+    const created: CustomTheme = await api.post<CustomThemeView>('/api/themes', { name: nameFromFile(css, file.name), css, shared });
     await load();
     return created;
   }
 
   async function remove(id: string) {
-    await api.del(`/api/themes/${id}`);
+    await api.del<void>(`/api/themes/${id}`);
     if (!server.value?.multiUser && localPick.value === id) { localPick.value = null; writeLocal(CHOICE, null); }
     await load();
   }

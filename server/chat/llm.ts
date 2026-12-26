@@ -12,7 +12,7 @@ import { toolExecutor, type Approve, type Hooks } from './tool_executor.ts';
 import { ASK_USER } from '../tools/ask_tool.ts';
 import { openTasksNote } from '../tools/task_tool.ts';
 import { runAgentLoop, runHooks } from '../harness/agent.ts';
-import { needsReply, REPLY_INSTRUCTION, emDashFilter, noEmDash } from '../assistant/assistant.ts';
+import { needsReply, replyInstruction, emDashFilter, noEmDash } from '../assistant/assistant.ts';
 import type { ToolArgs } from '../tools/types.ts';
 import { repairToolHistory } from '../harness/history.ts';
 import { checkpointSource, checkpointSection, summarize } from '../harness/checkpoint.ts';
@@ -25,6 +25,7 @@ import {
 
 /** An assistant round as stored: what the model sent, what it cost, and which model (and catalog entry) served it. */
 export interface AssistantMessage extends ChatMessage { content: string | null; usage: StoredUsage; model: string; entry_id: string | null }
+type SavedRound = { assistant: AssistantMessage; seq: number; hasReply: boolean };
 
 /**
  * The provider's own prompt count over our characters/4 estimate, from the
@@ -69,7 +70,7 @@ export interface AssistantRun {
  * the conversation.
  */
 export async function runChat({
-  cfg, chatId, store, tools, hub, emit, signal, historyFromSeq = null, unattended = false,
+  cfg, chatId, store, tools, mcpServers = null, hub, emit, signal, historyFromSeq = null, unattended = false,
   // The catalog entry `cfg` was built from, recorded on each assistant round; null with no catalog.
   entryId = null,
   // (call) => Promise<'allow' | 'always' | 'deny'>. Asked for each call the
@@ -95,23 +96,24 @@ export async function runChat({
   onCompletion = null,
   skipSignal = undefined
 }: {
-  cfg: Config; chatId: string; store: Store; tools: ToolDef[]; hub: McpHub; emit: Emit; signal?: AbortSignal; entryId?: string | null;
+  cfg: Config; chatId: string; store: Store; tools: ToolDef[]; mcpServers?: string[] | null; hub: McpHub; emit: Emit; signal?: AbortSignal; entryId?: string | null;
   historyFromSeq?: number | null; unattended?: boolean; approve?: Approve | null; hooks?: Hooks; contextWindow?: number | null;
   takeInput?: (() => string[] | Promise<string[]>) | null; askUser?: ((request: AskRequest) => Promise<AskOutcome>) | null;
   assistant?: AssistantRun | null;
   onCompletion?: ((active: { cfg: Config; id: string } | null) => void) | null;
   /** The user asked for the final answer now: skip waiting on tools without stopping the turn. */
   skipSignal?: AbortSignal;
-}): Promise<(AssistantMessage | NewMessage)[]> {
+}): Promise<string | null> {
   const maxRounds = Math.max(1, cfg.maxToolRounds || 12);
   const operatorPrompt = cfg.systemPrompt;
 
   // Built once per turn, so every round of it sends the same system bytes.
   // Server-level MCP guidance (call order, when to prefer one tool over
   // another) rides along after the harness block.
-  const instructions = hub?.instructionsBlock?.();
+  const instructions = hub?.instructionsBlock?.(mcpServers);
   const harness = harnessBlock({
     maxRounds, hasTools: tools.length > 0, timeZone: cfg.timezone,
+    progress: cfg.progressUpdates === true,
     canAsk: tools.some((t) => t.function?.name === ASK_USER)
   });
   const owner = (name: string | undefined) => hub?.routes?.get(name!)?.server || 'built-ins';
@@ -126,10 +128,6 @@ export async function runChat({
   // One loader for every (re)read, so a reload after compaction can't drop the
   // automation boundary or the window.
   const scopeStart = Number.isSafeInteger(historyFromSeq) ? historyFromSeq : null;
-  const scoped = () => {
-    const all = store.messages.list(chatId);
-    return scopeStart == null ? all : all.filter((row) => row.seq >= scopeStart);
-  };
   // A checkpoint written under another history boundary (an automation run
   // in the same chat, or the chat itself) summarises messages this run must
   // not see, so it only counts when the boundary matches.
@@ -138,6 +136,10 @@ export async function runChat({
     const cp = parseColumn(raw, 'object');
     // A summary that is not text is no summary: the window falls back to sending what it has.
     return cp && typeof cp.summary === 'string' && cp.scopeStart === scopeStart ? cp as { summary: string, scopeStart: unknown } : null;
+  };
+  const scoped = () => {
+    const all = store.messages.list(chatId);
+    return scopeStart == null ? all : all.filter((row) => row.seq >= scopeStart);
   };
   const load = () => windowRows(scoped(), store.chats.byId(chatId)!.window_seq, { summarized: Boolean(checkpoint()) });
   // The selected model's context window decides when compaction runs and how
@@ -256,7 +258,7 @@ export async function runChat({
   // anything the caller, the browser or the model could name.
   const userId = store.chats.get(chatId, ALL_USERS)?.user_id ?? null;
   const tools_ = toolExecutor({ cfg, chatId, userId, store, hub, offered: tools.map((t) => t.function.name), policy: assistant?.policy ?? null, screenshots: assistant ? assistant.screenshots : true, persona: assistant?.persona ?? null, emit, unattended, approve, askUser, footer: (round) => budgetFooter(round, maxRounds) + openTasksNote(store.chats.listTasks(chatId)), hooks, signal, skipSignal });
-  const saved: { assistant: AssistantMessage; seq: number }[] = [];
+  const saved: SavedRound[] = [];
   const appended = await runAgentLoop<AssistantMessage, NewMessage>({
     messages: working,
     maxRounds,
@@ -269,7 +271,7 @@ export async function runChat({
           cfg, entryId, chatId, store, emit, signal, disabled, tools, messages, lastCall, pictures, plain: Boolean(assistant?.plain),
           attributionContext: { systemParts, owner },
           onCompletion: (id) => onCompletion?.(id ? { cfg, id } : null),
-          onSaved: (assistant, seq) => saved.push({ assistant, seq })
+          onSaved: (round) => saved.push(round)
         });
       },
       executeToolBatch: tools_.execute,
@@ -305,12 +307,12 @@ export async function runChat({
     const replyBase = repairToolHistory(load().map((r) => toWire(r)));
     emit({ type: EVENT.REPLY });
     await compactBeforeRequest(replyBase, undefined);
-    const replyRequest = [...replyBase, { role: 'user' as const, content: REPLY_INSTRUCTION }];
+    const replyRequest = [...replyBase, { role: 'user' as const, content: replyInstruction(cfg.progressUpdates === true) }];
     const reply = await streamTurn({
       cfg, entryId, chatId, store, emit, signal, disabled, tools, messages: replyRequest, lastCall: true, plain: assistant.plain,
       attributionContext: { systemParts, owner },
       onCompletion: (id) => onCompletion?.(id ? { cfg, id } : null),
-      onSaved: (a, seq) => saved.push({ assistant: a, seq })
+      onSaved: (round) => saved.push(round)
     });
     appended.push(reply);
   }
@@ -324,7 +326,10 @@ export async function runChat({
     store.messages.updateUsage(chatId, final.seq, final.assistant.usage);
   }
   emit({ type: EVENT.DONE, messages: appended });
-  return appended;
+  if (final?.hasReply && appended.at(-1) === final.assistant && !final.assistant.tool_calls?.length && !signal?.aborted) {
+    return final.assistant.content;
+  }
+  return null;
 }
 
 /**
@@ -405,7 +410,7 @@ async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled,
   messages: ChatMessage[]; lastCall: boolean;
   // The newest pictures tools made this run; the reply pass sends none, since it only writes text.
   pictures?: Picture[];
-  attributionContext: Parameters<typeof attributeRequest>[1]; onCompletion?: (id: string | null) => void; onSaved?: (assistant: AssistantMessage, seq: number) => void;
+  attributionContext: Parameters<typeof attributeRequest>[1]; onCompletion?: (id: string | null) => void; onSaved?: (round: SavedRound) => void;
 }): Promise<AssistantMessage> {
   let input: InputEstimate | undefined;
   let prefix: PrefixFingerprint | undefined;
@@ -569,7 +574,8 @@ async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled,
   // only tried to call more tools. Say so in the transcript rather than
   // leaving a blank bubble; stored like any answer, so the next turn's model
   // sees it too and knows the question went unanswered.
-  if (!content.trim() && !toolCalls.some(Boolean)) {
+  const hasReply = Boolean(content.trim());
+  if (!hasReply && !toolCalls.some(Boolean)) {
     content = lastCall
       ? '(No answer: tool use ended and the model replied without text. Ask again to have it'
         + ' answer from what it gathered.)'
@@ -611,7 +617,7 @@ async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled,
   // The provider id alone cannot tell apart entries built on the same model.
   assistant.entry_id = entryId;
   const seq = store.messages.add(chatId, assistant);
-  onSaved?.(assistant, seq);
+  onSaved?.({ assistant, seq, hasReply });
   if (usage) emit({ type: EVENT.USAGE, usage: assistant.usage });
   onCompletion?.(null);
   return assistant;

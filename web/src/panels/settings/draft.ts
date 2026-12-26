@@ -66,6 +66,8 @@ export type ConnectorDraft = {
 export type ModelDraft = {
   key: string, id: string, label: string, description: string, model: string, connector: string,
   enabled: boolean, discovered?: boolean, images: boolean, tools: boolean,
+  /** The MCP servers it is offered; null means all. */
+  mcpServers: string[] | null,
   /** The served window in tokens; '' when unknown. */
   contextWindow: string,
   overrides: Record<string, string>,
@@ -106,6 +108,7 @@ export function modelDraft(m: Partial<ModelEntryView> = {}): ModelDraft {
     // images off, and still do (takesImages in config/models.ts).
     images: m.images ?? !(m.tags?.length && !m.tags.includes('vision')),
     tools: m.tools !== false,
+    mcpServers: Array.isArray(m.mcpServers) ? [...m.mcpServers] : null,
     contextWindow: m.contextWindow == null ? '' : String(m.contextWindow),
     overrides,
     // A model without thinking settings starts with Default ticked, so offering
@@ -122,6 +125,7 @@ export function fromConfig(cfg: ConfigReply): Draft {
     maxTokens: str(cfg.maxTokens),
     maxToolRounds: str(cfg.maxToolRounds),
     askUserTimeoutSeconds: str(cfg.askUserTimeoutSeconds, '120'),
+    progressUpdates: String(cfg.progressUpdates === true),
     cacheTtl: str(cfg.cacheTtl, '5m'),
     compactionSummaryTokens: str(cfg.compactionSummaryTokens, '8192'),
     compactionPadding: str(cfg.compactionPadding, '4096'),
@@ -208,6 +212,7 @@ function readModel(m: ModelDraft) {
   };
   if (!m.images) out.images = false;
   if (!m.tools) out.tools = false;
+  if (m.mcpServers) out.mcpServers = [...m.mcpServers];
   if (!m.enabled) out.enabled = false;
   if (m.discovered === true) out.discovered = true;
   else if (m.discovered === false) out.discovered = false;
@@ -237,6 +242,7 @@ export function buildPatch(d: Draft, { admin, lockedKeys }: { admin: boolean, lo
     maxTokens: num(f.maxTokens),
     maxToolRounds: Number(f.maxToolRounds) || 12,
     askUserTimeoutSeconds: Math.max(0, Math.round(Number(f.askUserTimeoutSeconds) || 0)),
+    progressUpdates: f.progressUpdates === 'true',
     cacheTtl: f.cacheTtl,
     compactionSummaryTokens: Number(f.compactionSummaryTokens) || 8192,
     compactionPadding: Number(f.compactionPadding) || 0,

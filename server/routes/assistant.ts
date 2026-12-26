@@ -1,6 +1,6 @@
 import { json, readJson } from '../http.ts';
 import { FEATURE } from '../../shared/features.ts';
-import { isReaction, splitReplyNote, quoteOf, CORE_TOOLS, type AssistantDef } from '../../shared/assistant.ts';
+import { isReaction, splitReplyNote, quoteOf, CORE_TOOLS, TINY_ID, type AssistantDef } from '../../shared/assistant.ts';
 import { splitAttachmentNotes } from '../../shared/attachment_note.ts';
 import { ensureThread, updateAssistant } from '../assistant/assistant.ts';
 import { checkDefinition, accessProblems, toFile } from '../assistant/definition.ts';
@@ -9,7 +9,7 @@ import { audit } from '../audit.ts';
 import { actor } from '../access/auth_gate.ts';
 import type { Route, RouteDeps } from './types.ts';
 import type { SignedIn } from '../access/auth_gate.ts';
-import type { Assistant } from '../store/assistants.ts';
+import { CONFIG_OWNED, type Assistant } from '../store/assistants.ts';
 import type { AssistantsReply, AssistantListing, AssistantDetailReply, AssistantToolsReply } from '../../shared/api.ts';
 
 /**
@@ -25,18 +25,22 @@ export function assistantRoutes({ store, runs, scheduler, config, toolsFor, hub 
   // Read per request: a Save in settings counts at once.
   const enabled = () => config().assistantEnabled !== false;
   const canShare = (auth: SignedIn) => auth.features.has(FEATURE.SETTINGS);
-  const editable = (a: Assistant, auth: SignedIn) => (a.shared ? canShare(auth) : a.userId === ownerOf(auth.userId));
+  const fromConfig = (a: Assistant) => a.builtin === CONFIG_OWNED;
+  const editable = (a: Assistant, auth: SignedIn) => !fromConfig(a) && (a.shared ? canShare(auth) : a.userId === ownerOf(auth.userId));
+  const inFile = { error: 'this assistant is set in the config file: change it there' };
   const off = { error: 'Assistants are turned off in settings' };
 
   function listing(a: Assistant, auth: SignedIn, thread = store.chats.findThread(a.id, auth.userId)): AssistantListing {
+    const unread = thread ? store.chats.unread(thread.id) : { count: 0, through: 0 };
     const said = thread ? store.messages.lastSaid(thread.id) : null;
     const text = said ? (said.role === 'user' ? splitReplyNote(splitAttachmentNotes(said.content).text).text : said.content) : '';
     const model = a.def.model || config().assistantModel || null;
     return {
       id: a.id, name: a.def.name, ...(a.def.description ? { description: a.def.description } : {}),
       avatar: a.def.avatar ?? { kind: 'emoji', emoji: '🤖', color: 'slate' },
-      shared: a.shared, builtin: Boolean(a.builtin), editable: editable(a, auth), deletable: editable(a, auth) && !a.builtin,
-      model, chatId: thread?.id ?? null, unread: thread?.unread_at != null, running: thread ? runs.isRunning(thread.id) : false,
+      shared: a.shared, builtin: a.builtin === TINY_ID, fromConfig: fromConfig(a), editable: editable(a, auth), deletable: editable(a, auth) && !a.builtin,
+      model, chatId: thread?.id ?? null, unread: unread.count > 0, unreadCount: unread.count, unreadThrough: unread.through,
+      running: thread ? runs.isRunning(thread.id) : false,
       last: said ? { text: quoteOf(text), at: said.at, from: said.role === 'user' ? 'you' : 'assistant' } : null,
       activeAt: thread?.updated_at ?? null
     };
@@ -111,6 +115,7 @@ export function assistantRoutes({ store, runs, scheduler, config, toolsFor, hub 
     { method: 'PATCH', path: /^\/api\/assistants\/([\w.-]+)$/, feature: FEATURE.CHAT, handle: async ({ req, res, auth, params: [id] }) => {
       const a = store.assistants.get(id, auth.userId);
       if (!a) return json(res, 404, { error: 'no such assistant' });
+      if (fromConfig(a)) return json(res, 409, inFile);
       if (!editable(a, auth)) return json(res, 403, { error: a.shared ? 'only someone who may change the workspace can edit a shared assistant' : 'not yours to edit' });
       const body = await readJson(req, 512 * 1024);
       const { def, problems } = checkDefinition(body.def, { partial: true });
@@ -128,6 +133,7 @@ export function assistantRoutes({ store, runs, scheduler, config, toolsFor, hub 
     { method: 'DELETE', path: /^\/api\/assistants\/([\w.-]+)$/, feature: FEATURE.CHAT, handle: ({ res, auth, params: [id] }) => {
       const a = store.assistants.get(id, auth.userId);
       if (!a) return json(res, 404, { error: 'no such assistant' });
+      if (fromConfig(a)) return json(res, 409, inFile);
       if (a.builtin) return json(res, 400, { error: `${a.def.name} is built in: turn assistants off in settings instead` });
       if (!editable(a, auth)) return json(res, 403, { error: 'not yours to delete' });
       const thread = store.chats.findThread(a.id, auth.userId);

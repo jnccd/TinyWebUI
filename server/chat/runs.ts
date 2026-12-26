@@ -1,8 +1,9 @@
+import { isNothingToday } from '../../shared/assistant.ts';
 import { randomUUID } from 'node:crypto';
 import { ASSISTANT_KIND, REACT, TINY_ID, resolveAssistant, toolAllowed, approvalPolicy, type ResolvedAssistant } from '../assistant/assistant.ts';
 import { runChat } from './llm.ts';
 import { createSessionLimiter } from './session_limiter.ts';
-import { effectiveConfig, findConnector, findEntry, takesImages, thinkingFor, usesTools } from '../config/models.ts';
+import { effectiveConfig, findConnector, findEntry, mcpServersOf, takesImages, thinkingFor, usesTools } from '../config/models.ts';
 import { roleSettingsFor } from '../access/policy.ts';
 import { logger } from '../log.ts';
 import { EVENT, ERROR_KIND } from '../../shared/events.ts';
@@ -46,8 +47,9 @@ export interface Run {
   subs: Set<ServerResponse>;
   ac: AbortController;
   done: boolean;
-  baseCount: number;
-  approvals: Map<string, { name: string; resolve: (decision: ApprovalDecision) => void }>;
+  baseBefore: number;
+  firstSeq: number;
+  approvals: Map<string, { name: string; allowAlways: boolean; resolve: (decision: ApprovalDecision) => void }>;
   question: PendingQuestion | null;
   unattended: boolean;
   emit: Emit;
@@ -153,7 +155,7 @@ export function createRuns(app: RunsApp) {
   }
 
   /**
-   * `lead` is a queued follow-up that starts this run: stored after baseCount
+   * `lead` is a queued follow-up that starts this run: stored after baseBefore
    * and sent as an event, so a live view and a reload each show it once.
    */
   function start({ chat, tools, onFinish, historyFromSeq = null, unattended = false, model = null, lead = null, instructions = null, thinking = null, role = null, titleFrom = null }: RunOptions): Run {
@@ -169,7 +171,8 @@ export function createRuns(app: RunsApp) {
       // Where the store stood when the turn began, including the user message
       // that started it. A client reopening mid-turn replays up to here and
       // plays the events over the top.
-      baseCount: store.messages.list(chat.id).length,
+      baseBefore: store.messages.nextSeq(chat.id),
+      firstSeq: historyFromSeq ?? store.messages.nextSeq(chat.id),
       // Tool calls waiting on the user, by call id -> { name, resolve }.
       approvals: new Map(),
       // The ask_user question waiting on the user: { id, settle }, or null.
@@ -191,8 +194,8 @@ export function createRuns(app: RunsApp) {
       run.question?.settle('cancelled');
     }, { once: true });
     // Unattended runs get no asker: the loop refuses gated calls itself.
-    const approve: Approve | null = unattended ? null : ({ id, name }) =>
-      new Promise((resolve) => run.approvals.set(id, { name, resolve }));
+    const approve: Approve | null = unattended ? null : ({ id, name, allowAlways }) =>
+      new Promise((resolve) => run.approvals.set(id, { name, allowAlways, resolve }));
 
     /**
      * Puts one ask_user question to the user and waits: for an answer, a
@@ -274,8 +277,8 @@ export function createRuns(app: RunsApp) {
         cfg, source: titleSource(rows, request), emit: () => {}, signal: AbortSignal.timeout(60_000),
         onUsage: (usage) => { if (usage) store.usage.addAuxiliary(chat.id, { kind: AUX_KIND.TITLE, model: cfg.model, usage }); }
       }).then((title) => {
-        if (title && store.chats.retitle(chat.id, from, title)) emit({ type: EVENT.CHAT, id: chat.id, title });
-      }).catch((err) => titleLog.warn(`naming chat ${chat.id} failed: ${err.message}`));
+        if (title && !run.ac.signal.aborted && store.chats.retitle(chat.id, from, title)) emit({ type: EVENT.CHAT, id: chat.id, title });
+      }).catch((err) => { if (!run.ac.signal.aborted) titleLog.warn(`naming chat ${chat.id} failed: ${err.message}`); });
     }
     let titling: Promise<void> | null = null;
     let titleCfg: Config | null = null;
@@ -330,10 +333,16 @@ export function createRuns(app: RunsApp) {
         // A model its admin set to no tools gets none, whatever the person's role allows.
         // react is an assistant thread's alone; an assistant gets only the tools it names.
         const serverOf = (name: string) => app.hub.serverOf(name);
+        const mcpServers = mcpServersOf(entry);
         const offered = usesTools(entry)
-          ? tools.filter((t) => (assistant ? toolAllowed(assistant.tools, t.function.name, serverOf) : t.function.name !== REACT)) : [];
+          ? tools.filter((t) => (assistant ? toolAllowed(assistant.tools, t.function.name, serverOf) : t.function.name !== REACT))
+            .filter((t) => {
+              if (!mcpServers) return true;
+              const server = serverOf(t.function.name);
+              return server === null || mcpServers.includes(server);
+            }) : [];
         await runChat({
-          cfg, entryId: entry?.id ?? null, chatId: chat.id, store, tools: offered, hub: app.hub, emit, signal: run.ac.signal, historyFromSeq, unattended, approve, takeInput, askUser,
+          cfg, entryId: entry?.id ?? null, chatId: chat.id, store, tools: offered, mcpServers, hub: app.hub, emit, signal: run.ac.signal, historyFromSeq, unattended, approve, takeInput, askUser,
           contextWindow: entry?.contextWindow ?? null,
           skipSignal: run.skipAc.signal,
           onCompletion: (completion) => { run.completion = completion; },
@@ -370,6 +379,17 @@ export function createRuns(app: RunsApp) {
           // the queue stays put and the client hands it back to the composer.
           const ok = !run.events.some((event) => event.type === EVENT.ERROR) && !run.ac.signal.aborted;
           const next = ok && !unattended ? store.chats.takeQueued(chat.id, { first: true })[0] : null;
+          const rows = store.messages.list(chat.id, run.firstSeq);
+          const answer = rows.findLast((m) => m.role === 'assistant' && !m.tool_calls_json);
+          const result = answer?.content ?? '';
+          const shouldDeliver = unattended ? !ok || !isNothingToday(result) : ok && Boolean(result.trim()) && !isNothingToday(result);
+          const delivery = shouldDeliver && !run.ac.signal.aborted
+            ? answer ?? rows.find((m) => m.role === 'user')
+            : undefined;
+          if (delivery) {
+            const through = store.chats.deliver(chat.id, delivery.seq);
+            if (through != null) emit({ type: EVENT.DELIVERY, through });
+          }
           if (next) {
             emit({ type: EVENT.NEXT_RUN });
             // The chat's model as it is now: one picked while this turn ran
@@ -385,7 +405,7 @@ export function createRuns(app: RunsApp) {
           try { onFinish?.({
             ok,
             error: (why as string | undefined) || (run.ac.signal.aborted ? 'Stopped.' : null),
-            result: store.messages.list(chat.id).slice(run.baseCount).filter((m) => m.role === 'assistant').at(-1)?.content || ''
+            result
           }); } catch { /* a run observer cannot disrupt chat teardown */ }
           for (const sub of run.subs) { try { sub.end(); } catch { /* already gone */ } }
           run.subs.clear();
@@ -429,7 +449,7 @@ export function createRuns(app: RunsApp) {
   function attach(run: Run, res: ServerResponse, from: number) {
     res.writeHead(200, {
       'content-type': 'text/event-stream',
-      'cache-control': 'no-cache',
+      'cache-control': 'no-store',
       connection: 'keep-alive'
     });
     for (const ev of run.events.slice(from)) res.write(`data: ${JSON.stringify(ev)}\n\n`);

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { themeCssProblem, THEME_CSS_LIMIT } from '../server/routes/themes.ts';
+import { themeCssProblem, THEME_CSS_LIMIT } from '../server/config/theme_css.ts';
 
 const TEMPLATE = readFileSync(new URL('../web/public/themes/template.css', import.meta.url), 'utf8');
 const css = (body = '--bg: #000;') => `:root[data-theme="custom"] { ${body} }`;
@@ -87,7 +87,7 @@ test('only an admin adds a theme for everyone or sets the default', async () => 
   assert.equal((await alice('/api/themes', { method: 'POST', body: { name: 'Org', css: css(), shared: true } })).status, 403);
   const org = await root('/api/themes', { method: 'POST', body: { name: 'Org', css: css(), shared: true } });
   assert.equal(org.status, 201);
-  assert.deepEqual((await bob('/api/themes')).data.custom, [{ id: org.data.id, name: 'Org', shared: true }]);
+  assert.deepEqual((await bob('/api/themes')).data.custom, [{ id: org.data.id, name: 'Org', shared: true, fromConfig: false }]);
   assert.equal((await bob(`/api/themes/${org.data.id}.css`)).status, 200);
   assert.equal((await bob(`/api/themes/${org.data.id}`, { method: 'DELETE' })).status, 403);
 

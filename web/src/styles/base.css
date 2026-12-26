@@ -559,11 +559,13 @@ main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height:
   content:''; position:absolute; top:.1875rem; left:.1875rem; width:.875rem; height:.875rem;
   border-radius:50%; background:#fff; transition:transform var(--t-fast, .14s);
 }
+/* Drawn over the checkbox, so a click has to pass through it to land. */
+.automation-switch .switch-track, .set-switch .switch-track { pointer-events:none; }
 .automation-switch input:checked + .switch-track, .set-switch input:checked + .switch-track { background:var(--accent); }
 .automation-switch input:checked + .switch-track::after, .set-switch input:checked + .switch-track::after { transform:translateX(1rem); }
 .automation-switch input:focus-visible + .switch-track, .set-switch input:focus-visible + .switch-track { box-shadow:0 0 0 3px var(--accent-soft); }
-.set-switch input:disabled { cursor:default; }
-.set-switch input:disabled + .switch-track { opacity:.5; }
+.automation-switch input:disabled, .set-switch input:disabled { cursor:default; }
+.automation-switch input:disabled + .switch-track, .set-switch input:disabled + .switch-track { opacity:.5; }
 
 /* Inline create/edit form: one column, instructions full width. */
 .automation-editor { display:flex; flex-direction:column; gap:.75rem; }
@@ -1288,8 +1290,9 @@ button.primary { color: var(--bg); }
    inset beside it, nothing lined up.) */
 #shell { padding: 0; gap: 0; }
 #side {
+  --side-control-gap: .875rem;
   border: 0; border-right: 1px solid var(--line); border-radius: 0; background: var(--panel);
-  box-shadow: none; padding: .5rem; overflow: hidden;
+  box-shadow: none; padding: .5rem; overflow: clip;
 }
 /* The brand row is as tall as a page header, so its toggle sits level with the titles beside it. */
 .brand { display: flex; align-items: center; gap: .25rem; height: 2rem; margin-bottom: .5rem; }
@@ -1327,6 +1330,7 @@ button.primary { color: var(--bg); }
 button.nav-item:active:not(:disabled) { transform: none; }
 
 /* Search: opened from the header icon, it is a field while it is there. */
+.side-scroll > .nav { padding-top: calc(var(--side-control-gap) - .125rem); }
 .search-row.nav-item { position: relative; padding: 0 .5rem; border: 0; cursor: text; margin-bottom: .25rem; background: var(--raise); box-shadow: 0 0 0 1px var(--line); }
 .icon-btn.active { background: var(--accent-soft); color: var(--fg); }
 .search-row input {
@@ -1416,6 +1420,7 @@ footer { padding: .25rem 1rem 1rem; }
 .composer-bar { display: flex; align-items: center; gap: .5rem; }
 .composer-bar .grow { flex: 1; }
 .composer .composer-bar > button { height: 2.125rem; min-height: 0; }
+.composer .composer-bar > .composer-context { width: 2.125rem; min-width: 0; }
 .composer-attach {
   width: 2.125rem; min-width: 0; border-radius: var(--r-pill);
   background: var(--raise); border: 1px solid var(--line); color: var(--fg);
@@ -1981,7 +1986,7 @@ button.files-chat-link:active:not(:disabled) { transform: none; }
 .side-new:hover { background: color-mix(in srgb, var(--fg) 11%, var(--panel)); }
 .side-new .ic { width: 1.125rem; height: 1.125rem; color: var(--muted); }
 .side-tabs {
-  display: flex; gap: 2px; margin: .875rem 0 .125rem; padding: 3px; border-radius: .6875rem;
+  display: flex; gap: 2px; margin: var(--side-control-gap, .875rem) 0 .125rem; padding: 3px; border-radius: .6875rem;
   background: color-mix(in srgb, var(--fg) 6%, var(--panel));
 }
 .side-tab {
@@ -1991,7 +1996,17 @@ button.files-chat-link:active:not(:disabled) { transform: none; }
 }
 .side-tab:hover { color: var(--fg); }
 .side-tab.on { background: var(--raise); color: var(--fg); font-weight: 500; box-shadow: 0 1px 4px rgb(0 0 0 / 8%); }
-.side-tab .adm-badge { flex: none; }
+.unread-badge {
+  flex: none; min-width: 1.125rem; padding: 0 .3125rem; border-radius: var(--r-pill);
+  background: var(--accent); color: var(--raise); font-size: .75rem; font-weight: 600;
+  line-height: 1.125rem; font-variant-numeric: tabular-nums; text-align: center;
+}
+.chat-folder-heading .unread-badge { margin-left: auto; }
+.unread-badge + .folder-actions { margin-left: 0; }
+@container (max-width: 14rem) {
+  .side-tabs:has(.unread-badge) .side-tab { flex-direction: column; }
+}
+.side-tabs:has(.unread-badge) .side-tab { flex: 1 1 auto; padding-inline: .125rem; gap: .25rem; }
 button.side-tab:active:not(:disabled), button.side-new:active:not(:disabled) { transform: none; }
 .side-foot {
   position: relative; flex: none; display: flex; flex-direction: column; gap: 1px;
@@ -2034,7 +2049,8 @@ dialog#settingsDialog::backdrop { background: rgba(0, 0, 0, .62); }
   font-weight: 600;
 }
 .settings-rail-group:first-child { padding-top: .25rem; }
-.settings-body { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+/* clip, not hidden: a closed page rests a little lower (its slide in), which hidden would leave scrollable, header and all. */
+.settings-body { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: clip; }
 /* Each section lays out by the room beside the rail, not the window's width. */
 .settings-body { container-type: inline-size; }
 /* No sidebar toggle over these headers here, so they need no room for one. */
@@ -2257,6 +2273,7 @@ button.folder-chat:active:not(:disabled) { transform: none; }
    2.75rem. They keep their look; only the box that takes the tap grows. */
 @media (pointer: coarse), (max-width: 640px) {
   .icon-btn, #log .msg-tools .icon-btn, #log .turn-meta .icon-btn { width: 2.75rem; height: 2.75rem; }
+  #log .turn:not(.messenger) > .turn-meta { margin-left: -.875rem; min-height: 2.75rem; }
   #log .msg-tools { gap: 0; margin-top: 0; }
   .side-label .icon-btn { margin: -.75rem 0; }
   .brand { height: 2.75rem; }
@@ -2269,3 +2286,45 @@ button.folder-chat:active:not(:disabled) { transform: none; }
   label.tgl input { width: 1.25rem; height: 1.25rem; }
   .queued-drop { min-height: 2.5rem; }
 }
+
+dialog.confirmation-dialog {
+  width: min(27rem, calc(100vw - 2rem));
+  box-shadow: 0 .75rem 2.5rem rgb(0 0 0 / 18%);
+}
+dialog.confirmation-dialog::backdrop { background: rgb(0 0 0 / 32%); backdrop-filter: none; }
+.confirmation-dialog .modal-body { gap: .75rem; padding-top: .625rem; }
+.confirmation-dialog .modal-body > p {
+  margin: 0; color: var(--muted); font-size: .875rem; line-height: 1.5; overflow-wrap: anywhere;
+}
+.confirmation-dialog .dialog-actions {
+  margin: .125rem 0 0; padding: 0 0 1.125rem; border: 0; background: none;
+}
+.confirmation-dialog .dialog-actions button { min-width: 0; min-height: 2.375rem; }
+.confirmation-dialog .confirmation-cancel { border-color: transparent; background: transparent; }
+.confirmation-dialog .confirmation-cancel:hover { background: var(--accent-soft); }
+.confirmation-option { display: flex; align-items: center; gap: .5rem; font-size: var(--fs-ui); }
+
+.settings-disclosure > summary {
+  display: flex; align-items: center; gap: .625rem; min-height: 2rem;
+  cursor: pointer; list-style: none;
+}
+.settings-disclosure > summary::-webkit-details-marker { display: none; }
+.settings-disclosure > summary::before {
+  content: ''; width: .375rem; height: .375rem; flex: none;
+  border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg);
+}
+.settings-disclosure[open] > summary { margin-bottom: .625rem; }
+.settings-disclosure[open] > summary::before { transform: rotate(45deg); }
+.settings-disclosure > p { margin: 0 0 .625rem; color: var(--muted); font-size: var(--fs-meta); }
+.theme-preview {
+  display: flex; align-items: center; gap: .875rem; padding: .5rem 0 1rem;
+  font-size: var(--fs-ui);
+}
+.theme-preview-sample {
+  display: grid; align-content: center; gap: .375rem; width: 5rem; height: 3rem;
+  padding: .5rem; border: 1px solid var(--line); border-radius: var(--r-md);
+  background: var(--panel); flex: none;
+}
+.theme-preview-sample span { height: .375rem; border-radius: .25rem; background: var(--accent); width: 55%; }
+.theme-preview-sample span:last-child { background: var(--muted); width: 80%; justify-self: end; }
+#statistics .kpi-value { font-size: clamp(1.125rem, 3cqi, 1.5rem); }
