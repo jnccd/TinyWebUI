@@ -397,6 +397,10 @@ const HANDLERS: Record<EventType, Handler> = {
       turn.status = RECONNECTING;
       return;
     }
+    if (typeof ev.waiting === 'boolean') {
+      turn.status = ev.waiting ? 'Initializing…' : 'Thinking…';
+      if (!String(ev.text ?? '').trim()) return;
+    }
     turn.notices.push(String(ev.text ?? ''));
   },
   [EVENT.ERROR]: (m, ev, now) => {

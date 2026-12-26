@@ -74,8 +74,9 @@ test('at most the configured number of chats run on a connector at once', async 
     });
     const started = await runMany(runs, chats);
     assert.equal(p.maxActive, 2, 'no more than two turns asked the provider at once');
-    const waiting = started.filter((run) => run.events.some((e) => e.type === 'notice' && /Waiting for a free session/.test(e.text)));
+    const waiting = started.filter((run) => run.events.some((e) => e.type === 'notice' && e.waiting === true));
     assert.equal(waiting.length, 3, 'the queued chats say why they wait');
+    assert.ok(waiting.every((run) => run.events.some((e) => e.type === 'notice' && e.waiting === false)), 'each queued chat is told when it got access');
   } finally {
     await p.close();
     store.close?.();

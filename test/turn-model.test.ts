@@ -267,6 +267,17 @@ test('the model answering after a retry clears the retry line', () => {
   assert.notEqual(m.cur?.status, 'Reconnecting…');
 });
 
+test('a provider slot wait reads Initializing, then Thinking once it has access', () => {
+  const m = createModel();
+  beginTurn(m);
+  applyEvent(m, { type: EVENT.NOTICE, waiting: true, text: 'Waiting for a free session on Strata.' });
+  assert.equal(m.cur?.status, 'Initializing…');
+  assert.equal(m.cur?.notices.length, 1);
+  applyEvent(m, { type: EVENT.NOTICE, waiting: false, text: '' });
+  assert.equal(m.cur?.status, 'Thinking…');
+  assert.equal(m.cur?.notices.length, 1, 'the release does not add an empty notice');
+});
+
 test('the status line names what a tool does when its name says so', () => {
   assert.equal(statusOf('tinysearch__web_search', { q: 'x' }), 'Searching…');
   assert.equal(statusOf('search_chats', {}), 'Searching your chats…');

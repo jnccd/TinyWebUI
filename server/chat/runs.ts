@@ -295,9 +295,12 @@ export function createRuns(app: RunsApp) {
         const entry = findEntry(app.cfg, model ?? app.cfg.model);
         const modelId = entry?.id ?? model ?? app.cfg.model;
         const slot = sessionSlot(entry);
+        let waited = false;
         release = await sessions.acquire(slot.key, slot.limit, run.ac.signal, () => {
-          emit({ type: EVENT.NOTICE, text: `Waiting for a free session on ${slot.label}; this connection runs ${slot.limit} at a time.` });
+          waited = true;
+          emit({ type: EVENT.NOTICE, waiting: true, text: `Waiting for a free session on ${slot.label}; this connection runs ${slot.limit} at a time.` });
         });
+        if (waited) emit({ type: EVENT.NOTICE, waiting: false, text: '' });
         const base = { ...effectiveConfig(app.cfg, model, roleSettingsFor(app.cfg, role, modelId)), thinkingLevel: think?.level ?? null, thinkingSend: think?.send, thinkingValue: think?.value ?? null,
           // Whether tools' pictures may reach this model; a model that turns out to refuse them anyway is handled in post().
           images: takesImages(entry) };
