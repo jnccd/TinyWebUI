@@ -151,8 +151,9 @@ defineExpose({ stageAll, onPaste });
       <Icon name="paperclip" />
     </button>
     <button v-if="showTools" :id="main ? 'toolsBtn' : undefined" ref="toolsBtn" type="button" class="composer-tools"
-            :title="toolsOn == null ? 'Tools' : `Tools: ${toolsOn} on`" aria-haspopup="menu" :aria-expanded="menu === 'tools'" @click="toggleMenu('tools')">
-      <Icon name="sliders" /><span>Tools</span>
+            :title="toolsOn == null ? 'Tools' : `Tools: ${toolsOn} on`" :aria-label="toolsOn == null ? 'Tools' : `Tools: ${toolsOn} on`"
+            aria-haspopup="menu" :aria-expanded="menu === 'tools'" @click="toggleMenu('tools')">
+      <Icon name="sliders" /><span class="composer-tools-label">Tools</span>
       <span v-if="toolsOn" class="composer-tools-count" aria-hidden="true">{{ toolsOn }}</span>
     </button>
     <span class="grow" />

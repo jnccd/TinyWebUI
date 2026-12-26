@@ -1440,11 +1440,15 @@ footer { padding: .25rem 1rem 1rem; }
 }
 /* A narrow column has room for the model's name or the count, not both: the
    name says something the button's title cannot, so the count gives way. */
-@container (max-width: 480px) { .composer-tools-count { display: none; } }
+@container (max-width: 480px) {
+  .composer-tools-count, .composer-tools-label { display: none; }
+  .composer .composer-bar > .composer-tools { width: 2.125rem; padding: 0; gap: 0; justify-content: center; }
+}
 /* A thumb needs more than a mouse: the bar's buttons grow to a full tap target. */
 @media (pointer: coarse) {
   .composer .composer-bar > button { height: 2.75rem; }
   .composer .composer-bar > .composer-attach, .composer .composer-bar > .composer-skip, .composer .composer-bar > .composer-send, .composer .composer-bar > .composer-context { width: 2.75rem; }
+  .composer .composer-bar > .composer-tools { min-width: 2.75rem; }
   .composer .composer-bar > .composer-skip { --skip-width: 2.75rem; }
   .viewer-tabs button { min-height: 2.25rem; }
 }
