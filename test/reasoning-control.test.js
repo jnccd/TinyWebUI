@@ -96,6 +96,7 @@ test('skip during a tool call abandons the tool and the final answer reasoning, 
       cfg: { ...DEFAULTS, baseUrl: `http://127.0.0.1:${port}`, apiKey: 'k', model: 'm.gguf', autoTitle: false, toolApproval: 'off', retrieval: { mode: 'lexical' } },
       hub: {
         instructionsBlock: () => '',
+        serverOf: () => null,
         call: async () => { toolStarted(); return new Promise(() => {}); }
       },
       retrieval: { ingest: async () => {} },

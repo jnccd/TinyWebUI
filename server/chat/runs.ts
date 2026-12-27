@@ -6,6 +6,8 @@ import { createSessionLimiter } from './session_limiter.ts';
 import { effectiveConfig, findConnector, findEntry, mcpServersOf, takesImages, thinkingFor, usesTools } from '../config/models.ts';
 import { roleSettingsFor } from '../access/policy.ts';
 import { logger } from '../log.ts';
+import { leavesOut, type ToolPrefs } from '../../shared/tool_prefs.ts';
+import type { ChatToolsReply } from '../../shared/api.ts';
 import { EVENT, ERROR_KIND } from '../../shared/events.ts';
 import { ConnectionError } from '../harness/provider.ts';
 import { AUX_KIND, CORPUS, type Store } from '../store/index.ts';
@@ -155,6 +157,83 @@ export function createRuns(app: RunsApp) {
   }
 
   /**
+   * What a turn on a chat runs with: the model's settings under the person's
+   * role, the system prompt with the assistant's, the person's and the
+   * folder's instructions added, and the tools it is offered. Read when the
+   * turn starts, not when it was asked for, so an edit saved meanwhile counts.
+   */
+  function turnSetup({ chatId, tools, model, instructions, thinking, role, prefs = store.chats.toolPrefs(chatId) }:
+    { chatId: string | null; tools: ToolDef[]; model: string | null; instructions: string | null; thinking: string | null; role: UserRole | null; prefs?: ToolPrefs }) {
+    // Always sent when the model has a level. An endpoint that ignores it
+    // answers as usual; one that rejects it has the field dropped for the
+    // rest of this turn (post() in provider.ts). Nothing is remembered.
+    const think = thinkingFor(app.cfg, model, thinking);
+    // The role's settings for this model are looked up by its catalog id, which is how the role editor names it.
+    const entry = findEntry(app.cfg, model ?? app.cfg.model);
+    const modelId = entry?.id ?? model ?? app.cfg.model;
+    const roleSettings = roleSettingsFor(app.cfg, role, modelId);
+    const base = { ...effectiveConfig(app.cfg, model, roleSettings), thinkingLevel: think?.level ?? null, thinkingSend: think?.send, thinkingValue: think?.value ?? null,
+      // Whether tools' pictures may reach this model; a model that turns out to refuse them anyway is handled in post().
+      images: takesImages(entry) };
+    // A chat moved into a folder, or a folder's prompt edited, counts from the
+    // next turn on. The folder's comes last, as the most specific of the three.
+    const row = chatId ? store.chats.byId(chatId) : null;
+    const folderPrompt = row ? store.chats.folderPromptFor(row) : '';
+    const assistant = chatId ? assistantOf(chatId) : null;
+    const cfg = { ...base, systemPrompt: [
+      base.systemPrompt,
+      assistant?.prompt ?? '',
+      instructions ? `The user's own instructions:\n${instructions}` : '',
+      folderPrompt ? `This chat is in the user's folder "${row?.folder}". Instructions for the chats in it:\n${folderPrompt}` : ''
+    ].filter(Boolean).join('\n\n') };
+    // A model its admin set to no tools gets none, whatever the person's role allows.
+    // react is an assistant thread's alone; an assistant gets only the tools it names.
+    // A model scoped to some MCP servers gets only their tools, plus the built-ins.
+    const serverOf = (name: string) => app.hub.serverOf(name);
+    const scoped = mcpServersOf(entry);
+    const available = usesTools(entry)
+      ? tools.filter((t) => (assistant ? toolAllowed(assistant.tools, t.function.name, serverOf) : t.function.name !== REACT))
+        .filter((t) => {
+          if (!scoped) return true;
+          const server = serverOf(t.function.name);
+          return server === null || scoped.includes(server);
+        }) : [];
+    // Last, what this conversation leaves out. It can only take away.
+    const offered = available.filter((t) => !leavesOut(prefs, t.function.name, serverOf(t.function.name)));
+    // A server's instructions explain its tools: without any of them they are prompt spent on nothing.
+    const mcpServers = [...new Set(offered.flatMap((t) => serverOf(t.function.name) ?? []))];
+    return { base, cfg, entry, available, offered, mcpServers, scoped, assistant, roleApproval: roleSettings.toolApproval };
+  }
+
+  /**
+   * What a chat could use (the role's tools, narrowed by its model and its
+   * assistant) and what it leaves out of that, for the composer's menu. Out of
+   * the same turnSetup as a turn, so the menu cannot offer what a turn would not.
+   * A chat not started yet (null) keeps its choices in the page: they come with the request.
+   */
+  function toolChoice({ chat, tools, model = null, role = null, prefs }:
+    { chat: ChatRow | null; tools: ToolDef[]; model?: string | null; role?: UserRole | null; prefs?: ToolPrefs }): ChatToolsReply {
+    const persona = chat ? assistantOf(chat.id) : null;
+    const { entry, available, scoped } = turnSetup({ chatId: chat?.id ?? null, tools, model: persona?.model ?? model, instructions: null, thinking: null, role });
+    const brief = (t: ToolDef) => ({ name: t.function.name, description: t.function.description ?? '' });
+    const byServer = new Map<string, { name: string; description: string }[]>();
+    const builtins: { name: string; description: string }[] = [];
+    for (const t of available) {
+      const server = app.hub.serverOf(t.function.name);
+      if (server === null) builtins.push(brief(t));
+      else byServer.set(server, [...(byServer.get(server) ?? []), brief(t)]);
+    }
+    // One that is down has no tools to list, but someone may be looking for it here.
+    const down = usesTools(entry) ? app.hub.inventory().servers.filter((s) => s.status === 'error' && (!scoped || scoped.includes(s.name))
+      && (!persona?.tools || persona.tools.includes(s.name))).map((s) => s.name) : [];
+    return {
+      builtins, prefs: prefs ?? store.chats.toolPrefs(chat?.id ?? null), modelTools: usesTools(entry),
+      offForEveryone: app.hub.tools.filter((t) => app.cfg.disabledTools?.includes(t.function.name)).length,
+      servers: [...new Set([...byServer.keys(), ...down])].sort().map((name) => ({ name, connected: !down.includes(name), tools: byServer.get(name) ?? [] }))
+    };
+  }
+
+  /**
    * `lead` is a queued follow-up that starts this run: stored after baseBefore
    * and sent as an event, so a live view and a reload each show it once.
    */
@@ -290,57 +369,33 @@ export function createRuns(app: RunsApp) {
     void (async () => {
       let release: (() => void) | null = null;
       try {
-        // Always sent when the model has a level. An endpoint that ignores it
-        // answers as usual; one that rejects it has the field dropped for the
-        // rest of this turn (post() in provider.ts). Nothing is remembered.
-        const think = thinkingFor(app.cfg, model, thinking);
-        // The role's settings for this model are looked up by its catalog id, which is how the role editor names it.
-        const entry = findEntry(app.cfg, model ?? app.cfg.model);
-        const modelId = entry?.id ?? model ?? app.cfg.model;
-        const slot = sessionSlot(entry);
+        // Wait for a provider slot before the first request. The turn's setup
+        // is read after the wait, so settings saved meanwhile count.
+        const entryForSlot = findEntry(app.cfg, model ?? app.cfg.model);
+        const slot = sessionSlot(entryForSlot);
         let waited = false;
         release = await sessions.acquire(slot.key, slot.limit, run.ac.signal, () => {
           waited = true;
           emit({ type: EVENT.NOTICE, waiting: true, text: `Waiting for a free session on ${slot.label}; this connection runs ${slot.limit} at a time.` });
         });
         if (waited) emit({ type: EVENT.NOTICE, waiting: false, text: '' });
-        const base = { ...effectiveConfig(app.cfg, model, roleSettingsFor(app.cfg, role, modelId)), thinkingLevel: think?.level ?? null, thinkingSend: think?.send, thinkingValue: think?.value ?? null,
-          // Whether tools' pictures may reach this model; a model that turns out to refuse them anyway is handled in post().
-          images: takesImages(entry) };
+
+        const setup = turnSetup({ chatId: chat.id, tools, model, instructions, thinking, role });
+        const { entry, base, offered, mcpServers, assistant } = setup;
+        let cfg = setup.cfg;
         titleCfg = base;
+        // Turned off in settings: its threads stay, but nothing new runs in them.
+        if (assistant && app.cfg.assistantEnabled === false) throw new Error('Assistants are turned off in settings.');
         // Probe once per local llama.cpp-looking connection: its control route
         // makes the in-progress reasoning skippable, and only then is the flag
         // sent. A GGUF model name or a llama.cpp-named connection is the signal
         // available before any request; a generic local server is left alone.
         const llamaCpp = localInferenceEndpoint(base.baseUrl)
           && [base.model, entry?.id, entry?.label, entry?.connector].some((v) => typeof v === 'string' && /\.gguf\b|llama/i.test(v));
-        if (llamaCpp && await reasoningControlSupported(base)) base.reasoningControl = true;
-        // Read now, not from the row the run started with: a chat moved into a
-        // folder, or a folder's prompt edited, counts from the next turn on.
-        // The folder's comes last, as the most specific of the three.
-        const row = store.chats.byId(chat.id);
-        const folderPrompt = row ? store.chats.folderPromptFor(row) : '';
-        // Read again, not from when the run was asked for: an edit saved meanwhile counts.
-        const assistant = assistantOf(chat.id);
-        // Turned off in settings: its threads stay, but nothing new runs in them.
-        if (assistant && app.cfg.assistantEnabled === false) throw new Error('Assistants are turned off in settings.');
-        const cfg = { ...base, systemPrompt: [
-          base.systemPrompt,
-          assistant?.prompt ?? '',
-          instructions ? `The user's own instructions:\n${instructions}` : '',
-          folderPrompt ? `This chat is in the user's folder "${row?.folder}". Instructions for the chats in it:\n${folderPrompt}` : ''
-        ].filter(Boolean).join('\n\n') };
-        // A model its admin set to no tools gets none, whatever the person's role allows.
-        // react is an assistant thread's alone; an assistant gets only the tools it names.
-        const serverOf = (name: string) => app.hub.serverOf(name);
-        const mcpServers = mcpServersOf(entry);
-        const offered = usesTools(entry)
-          ? tools.filter((t) => (assistant ? toolAllowed(assistant.tools, t.function.name, serverOf) : t.function.name !== REACT))
-            .filter((t) => {
-              if (!mcpServers) return true;
-              const server = serverOf(t.function.name);
-              return server === null || mcpServers.includes(server);
-            }) : [];
+        if (llamaCpp && await reasoningControlSupported(base)) {
+          base.reasoningControl = true;
+          cfg = { ...cfg, reasoningControl: true };
+        }
         await runChat({
           cfg, entryId: entry?.id ?? null, chatId: chat.id, store, tools: offered, mcpServers, hub: app.hub, emit, signal: run.ac.signal, historyFromSeq, unattended, approve, takeInput, askUser,
           contextWindow: entry?.contextWindow ?? null,
@@ -462,5 +517,5 @@ export function createRuns(app: RunsApp) {
     return undefined;
   }
 
-  return { get, isRunning, start, attach, announceQueue, skipReasoning };
+  return { get, isRunning, start, attach, announceQueue, skipReasoning, toolChoice };
 }

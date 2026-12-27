@@ -15,6 +15,7 @@ import { useChat } from '../../stores/chat.ts';
 import { useAssistant } from '../../stores/assistant.ts';
 import { useAttachments, isLongPaste, DOC_ACCEPT, type Lane } from '../../stores/attachments.ts';
 import { usePanels, PANEL } from '../../stores/panels.ts';
+import { useChatTools } from '../../stores/tools.ts';
 import Icon from '../../ui/Icon.vue';
 import Popover from '../../ui/Popover.vue';
 import AttachMenu from './AttachMenu.vue';
@@ -33,6 +34,7 @@ const chat = useChat();
 const assistant = useAssistant();
 const attachments = useAttachments();
 const panels = usePanels();
+const chatTools = useChatTools();
 
 const docInput = ref<HTMLInputElement>();
 const imageInput = ref<HTMLInputElement>();
@@ -41,6 +43,7 @@ const attachBtn = ref<HTMLButtonElement>();
 const toolsBtn = ref<HTMLButtonElement>();
 const modelBtn = ref<HTMLButtonElement>();
 const contextBtn = ref<HTMLButtonElement>();
+
 const popover = ref<InstanceType<typeof Popover>>();
 type Menu = 'attach' | 'tools' | 'model' | 'context';
 const menu = ref<Menu | null>(null);
@@ -53,13 +56,8 @@ const main = computed(() => props.lane === 'compose');
 
 const showAttach = computed(() => session.can(FEATURE.ATTACHMENTS) || session.can(FEATURE.IMAGES));
 const showTools = computed(() => props.tools && session.can(FEATURE.TOOLS));
-/** How many tools are on, across the built-ins and every server not switched off. */
-const toolsOn = computed(() => {
-  const t = config.tools;
-  if (!t) return null;
-  return t.internal.filter((x) => !x.disabled).length
-    + t.servers.filter((s) => s.status !== 'disabled').flatMap((s) => s.tools).filter((x) => !x.disabled).length;
-});
+/** How many tools this chat's next turn is offered. */
+const toolsOn = computed(() => chatTools.on);
 // The chip opens a menu only when the menu would change something: another
 // model to pick, or a thinking level. A menu that opens to say "nothing to
 // pick" is a dead end; then the chip just names the model.
@@ -151,7 +149,8 @@ defineExpose({ stageAll, onPaste });
       <Icon name="paperclip" />
     </button>
     <button v-if="showTools" :id="main ? 'toolsBtn' : undefined" ref="toolsBtn" type="button" class="composer-tools"
-            :title="toolsOn == null ? 'Tools' : `Tools: ${toolsOn} on`" :aria-label="toolsOn == null ? 'Tools' : `Tools: ${toolsOn} on`"
+            :title="toolsOn == null ? 'Tools' : `Tools: ${toolsOn} of ${chatTools.total} on in this chat`"
+            :aria-label="toolsOn == null ? 'Tools' : `Tools: ${toolsOn} of ${chatTools.total} on in this chat`"
             aria-haspopup="menu" :aria-expanded="menu === 'tools'" @click="toggleMenu('tools')">
       <Icon name="sliders" /><span class="composer-tools-label">Tools</span>
       <span v-if="toolsOn" class="composer-tools-count" aria-hidden="true">{{ toolsOn }}</span>
@@ -176,7 +175,7 @@ defineExpose({ stageAll, onPaste });
   <Popover v-if="menu" ref="popover" :side="menu === 'model' || menu === 'context' ? 'right' : 'left'" :centred="centred">
     <AttachMenu v-if="menu === 'attach'" @pick-docs="closeMenu(); docInput?.click()" @pick-images="closeMenu(); imageInput?.click()"
                 @take-photo="closeMenu(); takePhoto()" @library="closeMenu(); library = true" />
-    <ToolsMenu v-else-if="menu === 'tools'" @manage="closeMenu(); panels.openPanel(PANEL.MCP)" @close="closeMenu()" />
+    <ToolsMenu v-else-if="menu === 'tools'" @manage="closeMenu(); panels.openPanel(PANEL.MCP)" />
     <ContextDetails v-else-if="menu === 'context'" />
     <ModelMenu v-else @close="closeMenu()" />
   </Popover>

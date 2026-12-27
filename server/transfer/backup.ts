@@ -26,6 +26,7 @@ import { cleanName, fileTypeOf, MAX_FILE_CHARS } from '../tools/output_tool.ts';
 import { GENERATED_IMAGE_MAX, rasterType } from '../files/image_type.ts';
 import { newOutputId, type OutputRecord } from '../store/outputs.ts';
 import { AUTOMATION_SOURCE } from '../store/automations.ts';
+import { hasToolPrefs, readToolPrefs, type ToolPrefs } from '../../shared/tool_prefs.ts';
 import type { Store } from '../store/index.ts';
 import type { ChatRow, RestoredChat, TaskStatus } from '../store/chats.ts';
 import type { RestoredMessage } from '../store/messages.ts';
@@ -78,6 +79,8 @@ interface BackupChat {
   model?: string | null;
   /** The person renamed it, so model-written titles must not replace it; absent from older files. */
   titleManual?: boolean;
+  /** The tools it leaves out; absent when none, and from older files. */
+  toolPrefs?: ToolPrefs;
   /** The files and images the model made in it, the bytes as base64; absent from older files. */
   outputs?: BackupOutput[];
   tasks: { title: string; status: TaskStatus; createdAt: number; updatedAt: number; createdSeq: number }[];
@@ -143,6 +146,7 @@ export function chatRecord(store: Store, chat: ChatRow): BackupChat {
       ...(r.reactions_json ? { reactions: parsed(r.reactions_json) as Record<string, string> } : {})
     };
   });
+  const prefs = store.chats.toolPrefs(chat.id);
   const outputs = store.outputs.inChat(chat.id).map((o): BackupOutput => ({
     id: o.id, kind: o.kind, filename: o.filename, mime: o.mime, createdAt: o.created_at, data: o.data.toString('base64')
   }));
@@ -152,6 +156,7 @@ export function chatRecord(store: Store, chat: ChatRow): BackupChat {
     ...(chat.assistant_id ? { assistantId: chat.assistant_id } : {}),
     ...(chat.model ? { model: chat.model } : {}),
     ...(chat.title_manual ? { titleManual: true } : {}),
+    ...(hasToolPrefs(prefs) ? { toolPrefs: prefs } : {}),
     ...(outputs.length ? { outputs } : {}),
     parentId: chat.parent_id, forkSeq: chat.fork_seq, epoch: chat.epoch,
     windowSeq: chat.window_seq, checkpoint: parsed(chat.checkpoint_json), pinnedAt: chat.pinned_at ?? null,
@@ -349,6 +354,7 @@ function readChat(v: unknown, i: number): ReadChat {
     pinnedAt: v.pinnedAt == null ? null : time(v.pinnedAt, createdAt), tasks, messages, outputs,
     model: text(v.model, `${where}: model`, 200),
     titleManual: v.titleManual === true,
+    toolPrefs: readToolPrefs(v.toolPrefs),
     assistantId: typeof v.assistantId === 'string' && CHAT_ID.test(v.assistantId) ? v.assistantId : null
   };
 }
