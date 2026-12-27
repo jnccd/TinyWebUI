@@ -5,8 +5,9 @@
  * allow; a switch here takes something out of this one conversation and
  * changes nothing for any other. The servers themselves are the MCP page's.
  */
-import { onMounted } from 'vue';
+import { computed, onMounted } from 'vue';
 import { FEATURE } from '../../../../shared/features.ts';
+import type { ChatToolsReply } from '../../../../shared/api.ts';
 import { useSession } from '../../stores/session.ts';
 import { useChatTools } from '../../stores/tools.ts';
 import Icon from '../../ui/Icon.vue';
@@ -23,6 +24,29 @@ function words(name: string, server: string | null) {
   return text ? text[0]!.toUpperCase() + text.slice(1) : name;
 }
 const hint = (t: { name: string, description: string }) => [t.name, t.description].filter(Boolean).join('\n\n');
+type ToolServer = ChatToolsReply['servers'][number];
+type ServerGroup = { key: string; label: string; servers: ToolServer[]; file: boolean };
+// Servers imported from one extra mcp.json stay together, as one group of that file.
+const groups = computed<ServerGroup[]>(() => {
+  const out: ServerGroup[] = [];
+  const byFile = new Map<string, ServerGroup>();
+  for (const s of tools.report?.servers ?? []) {
+    if (s.group) {
+      let g = byFile.get(s.group.id);
+      if (!g) {
+        g = { key: `file:${s.group.id}`, label: s.group.label, servers: [], file: true };
+        byFile.set(s.group.id, g);
+        out.push(g);
+      }
+      g.servers.push(s);
+    } else {
+      out.push({ key: `server:${s.name}`, label: s.name, servers: [s], file: false });
+    }
+  }
+  return out;
+});
+const groupCount = (g: ServerGroup) => g.servers.reduce((n, s) => n + tools.countOn(s.tools, s.name), 0);
+const groupTotal = (g: ServerGroup) => g.servers.reduce((n, s) => n + s.tools.length, 0);
 // The store shows the change at once and says so if it could not be kept.
 const flip = async (run: () => void) => run();
 
@@ -49,21 +73,24 @@ onMounted(() => tools.load());
           </div>
         </div>
       </details>
-      <details v-for="s in tools.report.servers" :key="s.name" class="pop-group">
-        <summary class="pop-item">
-          <span class="pop-name">{{ s.name }}</span>
-          <span class="pop-meta">{{ s.connected ? `${tools.countOn(s.tools, s.name)}/${s.tools.length}` : 'not connected' }}</span>
-          <Switch :on="tools.isServerOn(s.name)" :label="`${s.name} in this chat`" :toggle="(next) => flip(() => tools.setServer(s.name, next))" />
-        </summary>
-        <!-- With the server off its tools keep their own switches, for when it is back on. -->
-        <div class="pop-tools" :class="{ dim: !tools.isServerOn(s.name) }">
-          <div v-for="t in s.tools" :key="t.name" class="pop-tool">
-            <span class="pop-tool-name" :title="hint(t)">{{ words(t.name, s.name) }}</span>
-            <Switch :on="tools.isToolOn(t.name)" :label="t.name" :toggle="(next) => flip(() => tools.setTool(t.name, next))" />
+      <template v-for="g in groups" :key="g.key">
+        <div v-if="g.file" class="pop-label pop-file"><span>{{ g.label }}</span><span class="pop-meta">{{ groupCount(g) }}/{{ groupTotal(g) }}</span></div>
+        <details v-for="s in g.servers" :key="s.name" class="pop-group">
+          <summary class="pop-item">
+            <span class="pop-name">{{ s.name }}</span>
+            <span class="pop-meta">{{ s.connected ? `${tools.countOn(s.tools, s.name)}/${s.tools.length}` : 'not connected' }}</span>
+            <Switch :on="tools.isServerOn(s.name)" :label="`${s.name} in this chat`" :toggle="(next) => flip(() => tools.setServer(s.name, next))" />
+          </summary>
+          <!-- With the server off its tools keep their own switches, for when it is back on. -->
+          <div class="pop-tools" :class="{ dim: !tools.isServerOn(s.name) }">
+            <div v-for="t in s.tools" :key="t.name" class="pop-tool">
+              <span class="pop-tool-name" :title="hint(t)">{{ words(t.name, s.name) }}</span>
+              <Switch :on="tools.isToolOn(t.name)" :label="t.name" :toggle="(next) => flip(() => tools.setTool(t.name, next))" />
+            </div>
+            <div v-if="!s.tools.length" class="pop-note">{{ s.connected ? 'No tools' : 'Its tools appear here once it is connected.' }}</div>
           </div>
-          <div v-if="!s.tools.length" class="pop-note">{{ s.connected ? 'No tools' : 'Its tools appear here once it is connected.' }}</div>
-        </div>
-      </details>
+        </details>
+      </template>
     </template>
   </div>
   <div v-if="tools.report?.offForEveryone && session.can(FEATURE.MCP)" class="pop-note">{{ tools.report.offForEveryone }} more {{ tools.report.offForEveryone === 1 ? 'is' : 'are' }} switched off for everyone on the MCP page.</div>

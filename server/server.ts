@@ -43,7 +43,7 @@ import type { RetrievalMode } from './config/config.ts';
 import type { UserRole } from './store/users.ts';
 import type { ToolDef } from './harness/types.ts';
 import type { Route, RouteDeps, ToolsView } from './routes/types.ts';
-import type { ConfigReply, McpTestReply, ProviderHealthReply } from '../shared/api.ts';
+import type { ConfigReply, McpServerGroup, McpTestReply, ProviderHealthReply } from '../shared/api.ts';
 import { authRoutes } from './routes/auth.ts';
 import { settingsRoutes } from './routes/settings.ts';
 import { mcpRoutes } from './routes/mcp.ts';
@@ -86,6 +86,7 @@ export interface App {
   toolsFor(features: Set<string>): ToolDef[];
   ownerFeatures(userId: string | null): Set<string>;
   toolsView(): ToolsView;
+  mcpServerGroups(): Record<string, McpServerGroup>;
   providerHealth(): ProviderHealthReply;
   configFor(auth: Auth): ConfigReply;
   applyServers(servers: McpServers, also?: string[]): Promise<void>;
@@ -319,6 +320,8 @@ export async function start({ port = 7777, host = '127.0.0.1', providerWatch: wa
         toolApproval: cfg.toolApproval
       };
     },
+
+    mcpServerGroups: () => source.mcpServerGroups(),
 
     providerHealth: () => providerWatch?.status() ?? {
       enabled: false, intervalMs: PROVIDER_WATCH_INTERVAL_MS, catalogRevision: 0, providers: {}

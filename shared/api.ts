@@ -780,7 +780,7 @@ export interface ChatHistoryPage { start: number; end: number; hasEarlier: boole
 export interface ChatToolsReply {
   builtins: { name: string; description: string }[];
   /** Only the servers its model, the person's role and its assistant allow. */
-  servers: { name: string; connected: boolean; tools: { name: string; description: string }[] }[];
+  servers: { name: string; group: McpServerGroup | null; connected: boolean; tools: { name: string; description: string }[] }[];
   prefs: ToolPrefs;
   /** False: its model is set to use no tools at all. */
   modelTools: boolean;

@@ -7,7 +7,7 @@ import { effectiveConfig, findConnector, findEntry, mcpServersOf, takesImages, t
 import { roleSettingsFor } from '../access/policy.ts';
 import { logger } from '../log.ts';
 import { leavesOut, type ToolPrefs } from '../../shared/tool_prefs.ts';
-import type { ChatToolsReply } from '../../shared/api.ts';
+import type { ChatToolsReply, McpServerGroup } from '../../shared/api.ts';
 import { EVENT, ERROR_KIND } from '../../shared/events.ts';
 import { ConnectionError } from '../harness/provider.ts';
 import { AUX_KIND, CORPUS, type Store } from '../store/index.ts';
@@ -90,6 +90,8 @@ export interface RunsApp {
   cfg: Config;
   hub: McpHub;
   retrieval: Retrieval;
+  /** Which extra MCP file a server came from, for the Tools menu's file groups. */
+  mcpServerGroups?: () => Record<string, McpServerGroup>;
   onRunIdle(chatId: string): void;
 }
 
@@ -226,10 +228,13 @@ export function createRuns(app: RunsApp) {
     // One that is down has no tools to list, but someone may be looking for it here.
     const down = usesTools(entry) ? app.hub.inventory().servers.filter((s) => s.status === 'error' && (!scoped || scoped.includes(s.name))
       && (!persona?.tools || persona.tools.includes(s.name))).map((s) => s.name) : [];
+    const groups = app.mcpServerGroups?.() ?? {};
     return {
       builtins, prefs: prefs ?? store.chats.toolPrefs(chat?.id ?? null), modelTools: usesTools(entry),
       offForEveryone: app.hub.tools.filter((t) => app.cfg.disabledTools?.includes(t.function.name)).length,
-      servers: [...new Set([...byServer.keys(), ...down])].sort().map((name) => ({ name, connected: !down.includes(name), tools: byServer.get(name) ?? [] }))
+      servers: [...new Set([...byServer.keys(), ...down])].sort().map((name) => ({
+        name, group: groups[name] ?? null, connected: !down.includes(name), tools: byServer.get(name) ?? []
+      }))
     };
   }
 
