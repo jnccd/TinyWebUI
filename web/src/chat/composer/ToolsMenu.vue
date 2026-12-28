@@ -26,6 +26,7 @@ function words(name: string, server: string | null) {
 const hint = (t: { name: string, description: string }) => [t.name, t.description].filter(Boolean).join('\n\n');
 type ToolServer = ChatToolsReply['servers'][number];
 type ServerGroup = { key: string; label: string; servers: ToolServer[]; file: boolean };
+type GroupTool = { name: string; description: string; server: string };
 // Servers imported from one extra mcp.json stay together, as one group of that file.
 const groups = computed<ServerGroup[]>(() => {
   const out: ServerGroup[] = [];
@@ -47,6 +48,17 @@ const groups = computed<ServerGroup[]>(() => {
 });
 const groupCount = (g: ServerGroup) => g.servers.reduce((n, s) => n + tools.countOn(s.tools, s.name), 0);
 const groupTotal = (g: ServerGroup) => g.servers.reduce((n, s) => n + s.tools.length, 0);
+const groupTools = (g: ServerGroup): GroupTool[] =>
+  g.servers.flatMap((s) => s.tools.map((t) => ({ ...t, server: s.name })));
+const groupOn = (g: ServerGroup) => g.servers.some((s) => tools.isServerOn(s.name))
+  && groupTools(g).some((t) => tools.isToolOn(t.name));
+const groupConnected = (g: ServerGroup) => g.servers.some((s) => s.connected);
+async function setGroup(g: ServerGroup, on: boolean) {
+  // Turning the file on must also undo a server-level switch, since this one
+  // group is the only control the menu shows for its servers.
+  if (on) for (const s of g.servers) tools.setServer(s.name, true);
+  for (const t of groupTools(g)) tools.setTool(t.name, on);
+}
 // The store shows the change at once and says so if it could not be kept.
 const flip = async (run: () => void) => run();
 
@@ -74,22 +86,37 @@ onMounted(() => tools.load());
         </div>
       </details>
       <template v-for="g in groups" :key="g.key">
-        <div v-if="g.file" class="pop-label pop-file"><span>{{ g.label }}</span><span class="pop-meta">{{ groupCount(g) }}/{{ groupTotal(g) }}</span></div>
-        <details v-for="s in g.servers" :key="s.name" class="pop-group">
+        <details v-if="g.file" class="pop-group">
           <summary class="pop-item">
-            <span class="pop-name">{{ s.name }}</span>
-            <span class="pop-meta">{{ s.connected ? `${tools.countOn(s.tools, s.name)}/${s.tools.length}` : 'not connected' }}</span>
-            <Switch :on="tools.isServerOn(s.name)" :label="`${s.name} in this chat`" :toggle="(next) => flip(() => tools.setServer(s.name, next))" />
+            <span class="pop-name">{{ g.label }}</span>
+            <span class="pop-meta">{{ groupConnected(g) ? `${groupCount(g)}/${groupTotal(g)}` : 'not connected' }}</span>
+            <Switch v-if="groupTools(g).length" :on="groupOn(g)" :label="`Turn every tool from ${g.label} on or off`" :toggle="(next) => flip(() => setGroup(g, next))" />
           </summary>
-          <!-- With the server off its tools keep their own switches, for when it is back on. -->
-          <div class="pop-tools" :class="{ dim: !tools.isServerOn(s.name) }">
-            <div v-for="t in s.tools" :key="t.name" class="pop-tool">
-              <span class="pop-tool-name" :title="hint(t)">{{ words(t.name, s.name) }}</span>
+          <div class="pop-tools">
+            <div v-for="t in groupTools(g)" :key="t.name" class="pop-tool">
+              <span class="pop-tool-name" :title="hint(t)">{{ words(t.name, t.server) }}</span>
               <Switch :on="tools.isToolOn(t.name)" :label="t.name" :toggle="(next) => flip(() => tools.setTool(t.name, next))" />
             </div>
-            <div v-if="!s.tools.length" class="pop-note">{{ s.connected ? 'No tools' : 'Its tools appear here once it is connected.' }}</div>
+            <div v-if="!groupTools(g).length" class="pop-note">{{ groupConnected(g) ? 'No tools' : 'Its tools appear here once it is connected.' }}</div>
           </div>
         </details>
+        <template v-else>
+          <details v-for="s in g.servers" :key="s.name" class="pop-group">
+            <summary class="pop-item">
+              <span class="pop-name">{{ s.name }}</span>
+              <span class="pop-meta">{{ s.connected ? `${tools.countOn(s.tools, s.name)}/${s.tools.length}` : 'not connected' }}</span>
+              <Switch :on="tools.isServerOn(s.name)" :label="`${s.name} in this chat`" :toggle="(next) => flip(() => tools.setServer(s.name, next))" />
+            </summary>
+            <!-- With the server off its tools keep their own switches, for when it is back on. -->
+            <div class="pop-tools" :class="{ dim: !tools.isServerOn(s.name) }">
+              <div v-for="t in s.tools" :key="t.name" class="pop-tool">
+                <span class="pop-tool-name" :title="hint(t)">{{ words(t.name, s.name) }}</span>
+                <Switch :on="tools.isToolOn(t.name)" :label="t.name" :toggle="(next) => flip(() => tools.setTool(t.name, next))" />
+              </div>
+              <div v-if="!s.tools.length" class="pop-note">{{ s.connected ? 'No tools' : 'Its tools appear here once it is connected.' }}</div>
+            </div>
+          </details>
+        </template>
       </template>
     </template>
   </div>
