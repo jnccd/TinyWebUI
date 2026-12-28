@@ -50,10 +50,36 @@ function onMenu() {
   if (!ui.narrow) nextTick(() => document.getElementById('side-collapse')?.focus());
 }
 
+// Controls that take typed text own the keyboard while focused. Everything
+// else -- a chat row, the transcript background, a button -- lets the first
+// printable key fall through to the message box, like clicking into it.
+const TEXT_INPUT_TYPES = new Set(['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit']);
+function takesText(el: Element | null): boolean {
+  if (!(el instanceof HTMLElement)) return false;
+  if (el.isContentEditable) return true;
+  if (el.tagName === 'IFRAME' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
+  if (el.tagName === 'INPUT') return !TEXT_INPUT_TYPES.has((el as HTMLInputElement).type);
+  return ['textbox', 'searchbox', 'combobox'].includes(el.getAttribute('role') ?? '');
+}
+
 function onKey(e: KeyboardEvent) {
-  if (e.key !== 'Escape' || e.defaultPrevented) return;
-  if (ui.narrow && ui.drawerOpen) { ui.closeDrawer(); return; }
-  panels.escape();
+  if (e.defaultPrevented) return;
+  if (e.key === 'Escape') {
+    if (ui.narrow && ui.drawerOpen) { ui.closeDrawer(); return; }
+    panels.escape();
+    return;
+  }
+  if (e.key.length !== 1 || e.key === ' ' || e.metaKey || e.isComposing) return;
+  // AltGr is how a European keyboard types @, { and the like; it reports Ctrl
+  // and Alt together, so it is not a shortcut to leave alone.
+  const altGraph = e.getModifierState('AltGraph');
+  if ((e.ctrlKey || e.altKey) && !altGraph) return;
+  if ((ui.narrow && ui.drawerOpen) || panels.open !== null) return;
+  if (document.querySelector('dialog[open], .popover') || takesText(document.activeElement)) return;
+  const input = document.getElementById('input');
+  if (!(input instanceof HTMLTextAreaElement)) return;
+  input.focus({ preventScroll: true });
+  input.setSelectionRange(input.value.length, input.value.length);
 }
 
 onMounted(() => {

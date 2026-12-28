@@ -379,6 +379,12 @@ not part of `npm test`; run it before shipping a change to the page.
   including when the turn ends. The newest turn stays rendered: skipping it
   with `content-visibility` collapsed the scroll height at the finish and put
   the reader back at the bottom.
+- **One way back to the message box:** a printable key with focus on a chat
+  row, the transcript background or another non-text control focuses the
+  composer and becomes its first character. Text fields, selects,
+  contenteditable text, open menus/popovers and dialogs keep their keys; the
+  mobile drawer (whose chat view is inert) and open panels do too. This
+  matches the composer being the place a chat's typing is expected to land.
 
 - **One header per panel, and only a header:** the title, sub-page tabs where a
   page has them, a save status and the close ×. The title matches the panel's

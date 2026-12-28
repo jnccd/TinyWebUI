@@ -363,6 +363,36 @@ const STATES = [
     await page.locator('.activity.open').evaluate(el => el.scrollIntoView({ block: 'start' }));
     return true;
   } },
+  { name: 'typing from a chat row reaches the composer', run: async (page, shape) => {
+    await showSidebar(page, shape);
+    await page.locator('#side .chat-item', { hasText: 'Another chat 1 with a title long enough to be cut' }).click();
+    // On a phone the drawer closes once the chat has loaded; the composer is
+    // inert until then.
+    await page.waitForFunction(() => !document.getElementById('side')?.classList.contains('open'));
+    assert.notEqual(await page.evaluate(() => document.activeElement?.id), 'input', 'clicking the chat row left focus in the composer');
+    await page.keyboard.type('hello');
+    assert.equal(await page.inputValue('#input'), 'hello');
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'input');
+    return true;
+  } },
+  { name: 'typing from the chat background reaches the composer', path: `/?chat=${CHAT_ID}`, run: async (page) => {
+    const box = await page.locator('#log').boundingBox();
+    assert.ok(box);
+    await page.mouse.click(box.x + 4, box.y + box.height / 2);
+    assert.notEqual(await page.evaluate(() => document.activeElement?.id), 'input', 'clicking the background left focus in the composer');
+    await page.keyboard.type('hello');
+    assert.equal(await page.inputValue('#input'), 'hello');
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'input');
+    return true;
+  } },
+  { name: 'typing in the chat search stays in the search box', run: async (page, shape) => {
+    await openSidebarItem(page, shape, '#side-search');
+    await page.waitForSelector('#chatSearch');
+    await page.keyboard.type('needle');
+    assert.equal(await page.inputValue('#chatSearch'), 'needle');
+    assert.equal(await page.inputValue('#input'), '');
+    return true;
+  } },
   { name: 'unread chat starts at its answer', run: async (page, shape) => {
     await showSidebar(page, shape);
     await page.locator('#side .chat-item', { hasText: 'Unread answer start' }).click();
