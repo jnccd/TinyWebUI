@@ -1,6 +1,6 @@
 :root {
   --bg: #f8f9fb; --panel: #eef1f5; --line: #d9dee6; --fg: #1c2230;
-  --muted: #555e72; --faint: #6b7385; --accent: #2f55cc; --tool: #0f6e66; --err: #b3261e;
+  --muted: #555e72; --faint: #6b7385; --accent: #2f55cc; --tool: #0f6e66; --err: #b3261e; --waiting: #d99b00;
   --raise: #ffffff; /* the one surface that sits above the page: the composer, dialogs */
   --accent-soft: color-mix(in srgb, var(--accent) 10%, transparent);
   /* Tiny, the assistant: TinyWebUI's brand slate (tinysuite-site, pastel-slate). */
@@ -43,7 +43,7 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #14171d; --panel: #1b1f27; --line: #2f3542; --fg: #e6e9ef;
-    --muted: #a3abbb; --faint: #8b93a3; --accent: #8ea6ff; --tool: #5fd4c4; --err: #f4a19a;
+    --muted: #a3abbb; --faint: #8b93a3; --accent: #8ea6ff; --tool: #5fd4c4; --err: #f4a19a; --waiting: #e6b84a;
     --raise: #20252f;
     --chart-1: #3987e5; --chart-2: #d95926; --chart-3: #199e70; --chart-4: #c98500;
     --chart-5: #d55181; --chart-6: #008300; --chart-7: #9085e9; --chart-8: #e66767;
@@ -838,6 +838,12 @@ button.usage-bar-row:active:not(:disabled) { transform: none; }
   width: .4375rem; height: .4375rem; flex: none; border-radius: 50%;
   background: var(--tool); margin-left: .375rem;
   animation: pulse 1.6s ease-in-out infinite;
+}
+/* Initializing, but still queued for a provider session: distinct from a turn
+   the model is actually working on, and still so the two read differently. */
+.chat-item .dot.waiting {
+  background: var(--waiting);
+  animation: none;
 }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
 @media (prefers-reduced-motion: reduce) { .chat-item .dot { animation: none; } }

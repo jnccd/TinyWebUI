@@ -9,7 +9,7 @@ import { api } from '../core/api.ts';
 import type { ChatListReply, SearchHitView } from '../../../shared/api.ts';
 
 export type ChatRow = {
-  id: string, title: string, folder?: string | null, updated_at: number, running?: boolean, unread?: boolean, unreadThrough?: number,
+  id: string, title: string, folder?: string | null, updated_at: number, running?: boolean, waiting?: boolean, unread?: boolean, unreadThrough?: number,
   /** A fork: the chat it was branched from; the sidebar lists it under that one. */
   parent_id?: string | null,
   /** When it was pinned; null when it is not. Pinned chats sit above the folders. */

@@ -83,6 +83,37 @@ test('at most the configured number of chats run on a connector at once', async 
   }
 });
 
+test('a session queued for a slot reports waiting until it gets one', async () => {
+  const p = await provider(120);
+  const store = new Store(':memory:');
+  try {
+    const cfg = {
+      ...DEFAULTS, authMode: 'local', baseUrl: p.baseUrl, apiKey: 'k', model: 'm',
+      maxConcurrentSessions: 1, autoTitle: false, toolApproval: 'off'
+    };
+    const runs = createRuns(appFor(store, p.baseUrl, cfg));
+    const chat = store.chats.create({ title: 'first' });
+    const queued = store.chats.create({ title: 'queued' });
+    for (const c of [chat, queued]) store.messages.add(c.id, { role: 'user', content: 'go' });
+    const finished = [];
+    const started = [chat, queued].map((c) => {
+      let resolve;
+      const done = new Promise((r) => { resolve = r; });
+      finished.push(done);
+      runs.start({ chat: c, tools: [], model: 'm', titleFrom: null, onFinish: () => resolve() });
+    });
+    assert.equal(runs.isRunning(chat.id), true);
+    assert.equal(runs.isWaiting(chat.id), false, 'the first turn has the slot');
+    assert.equal(runs.isWaiting(queued.id), true, 'the second turn is queued');
+    await Promise.all(finished);
+    assert.equal(started.length, 2);
+    assert.equal(runs.isWaiting(queued.id), false, 'it is no longer waiting once it has run');
+  } finally {
+    await p.close();
+    store.close?.();
+  }
+});
+
 test('the default connection has its own cap', async () => {
   const p = await provider(60);
   const store = new Store(':memory:');

@@ -157,6 +157,10 @@ export const useChat = defineStore('chat', () => {
           const row = useChats().chats.find((c) => c.id === ev.id);
           if (row) row.title = ev.title; else useChats().load();
         }
+        // A turn waiting for a provider slot changes the sidebar dot. Refresh the
+        // list just after the server's marker flips, so the open chat does not
+        // wait for the four-second poll to show its state.
+        if (ev.type === EVENT.NOTICE && typeof ev.waiting === 'boolean') useChats().load();
       }
     };
     try {

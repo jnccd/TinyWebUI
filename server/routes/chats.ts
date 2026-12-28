@@ -164,13 +164,14 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
     } },
 
     // `running` is what puts the dot in the sidebar: a turn belongs to the
-    // server, so a chat can be working while nothing is watching it. `unread`:
-    // an automation finished a run there that its owner has not opened yet.
+    // server, so a chat can be working while nothing is watching it. `waiting`
+    // marks one queued for a provider session, shown as a still yellow dot.
+    // `unread`: an automation finished a run there that its owner has not opened yet.
     { method: 'GET', path: /^\/api\/chats$/, feature: F, handle: ({ res, auth }) => {
       const { unread, folders } = store.chats.unreadChats(auth.userId);
       return json(res, 200, {
         chats: store.chats.list(200, auth.userId).map((c) => ({
-          ...c, running: runs.isRunning(c.id), unread: unread.has(c.id), unreadThrough: unread.get(c.id) ?? 0
+          ...c, running: runs.isRunning(c.id), waiting: runs.isWaiting(c.id), unread: unread.has(c.id), unreadThrough: unread.get(c.id) ?? 0
         })),
         unreadCount: unread.size, unreadFolders: folders, unreadByChat: Object.fromEntries(unread)
       } satisfies ChatListReply);

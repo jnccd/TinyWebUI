@@ -589,6 +589,8 @@ export interface DocumentTextReply { filename: string, mime: string | null, cont
 export interface ChatListReply {
   chats: {
     id: string; title: string; folder: string | null; updated_at: number; running: boolean;
+    /** Running, but still queued for a provider session; the sidebar shows a waiting dot. */
+    waiting: boolean;
     unread: boolean; unreadThrough: number; parent_id: string | null; pinned_at: number | null;
   }[];
   unreadCount: number;

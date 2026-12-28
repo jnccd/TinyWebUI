@@ -107,8 +107,10 @@ async function remove() {
              @click.stop @keydown="onFieldKey" @blur="commit">
       <span v-else class="t" :title="depth ? `Fork: ${chat.title}` : undefined">{{ chat.title }}</span>
       <template v-if="!editing">
-        <!-- A turn is the server's, not this tab's: a chat can be working with nothing watching it. -->
-        <span v-if="chat.running" class="dot" title="working" aria-label="working" />
+        <!-- A turn is the server's, not this tab's: a chat can be working with nothing watching it.
+             Queued behind a busy provider session, it gets a still amber dot instead. -->
+        <span v-if="chat.running && chat.waiting" class="dot waiting" title="waiting for a free session" aria-label="waiting for a free session" />
+        <span v-else-if="chat.running" class="dot" title="working" aria-label="working" />
         <!-- An automation posted here and nobody has opened it since. -->
         <span v-else-if="chat.unread" class="unread" title="new automation result" aria-label="new automation result" />
         <span class="chat-actions">

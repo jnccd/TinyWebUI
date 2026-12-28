@@ -58,6 +58,8 @@ export interface Run {
   emit: Emit;
   /** The completion id and endpoint currently streaming, for llama.cpp's Skip reasoning. */
   completion: { cfg: Config; id: string } | null;
+  /** True while this turn is queued behind a busy provider session, before its first request. */
+  waitingForSlot: boolean;
   /** The user asked to skip tools/reasoning and get the final answer. */
   skipAc: AbortController;
   skipToAnswer: boolean;
@@ -142,6 +144,11 @@ export function createRuns(app: RunsApp) {
   const isRunning = (chatId: string) => {
     const run = runs.get(chatId);
     return Boolean(run && !run.done);
+  };
+  /** Running but still queued for a provider session: the sidebar shows it differently. */
+  const isWaiting = (chatId: string) => {
+    const run = runs.get(chatId);
+    return Boolean(run && !run.done && run.waitingForSlot);
   };
 
   /** Tells everyone watching a chat's run what is queued now. */
@@ -265,6 +272,7 @@ export function createRuns(app: RunsApp) {
       unattended,
       emit,
       completion: null,
+      waitingForSlot: false,
       skipAc: new AbortController(),
       skipToAnswer: false,
       autoSkippedId: null
@@ -393,10 +401,15 @@ export function createRuns(app: RunsApp) {
         const entryForSlot = findEntry(app.cfg, model ?? app.cfg.model);
         const slot = sessionSlot(entryForSlot);
         let waited = false;
-        release = await sessions.acquire(slot.key, slot.limit, run.ac.signal, () => {
-          waited = true;
-          emit({ type: EVENT.NOTICE, waiting: true, text: `Waiting for a free session on ${slot.label}; this connection runs ${slot.limit} at a time.` });
-        });
+        try {
+          release = await sessions.acquire(slot.key, slot.limit, run.ac.signal, () => {
+            waited = true;
+            run.waitingForSlot = true;
+            emit({ type: EVENT.NOTICE, waiting: true, text: `Waiting for a free session on ${slot.label}; this connection runs ${slot.limit} at a time.` });
+          });
+        } finally {
+          run.waitingForSlot = false;
+        }
         if (waited) emit({ type: EVENT.NOTICE, waiting: false, text: '' });
 
         const setup = turnSetup({ chatId: chat.id, tools, model, instructions, thinking, role });
@@ -537,5 +550,5 @@ export function createRuns(app: RunsApp) {
     return undefined;
   }
 
-  return { get, isRunning, start, attach, announceQueue, skipReasoning, toolChoice };
+  return { get, isRunning, isWaiting, start, attach, announceQueue, skipReasoning, toolChoice };
 }
