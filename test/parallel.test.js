@@ -141,5 +141,5 @@ test('a batch of N calls is still one round of the budget', async () => {
   const { seen } = await drive([{ calls: [['fast', '{"i":1}'], ['fast', '{"i":2}'], ['fast', '{"i":3}']] }], { cfg: { maxToolRounds: 2 } });
   // Two tool rounds plus the final tool-less pass.
   assert.equal(seen.length, 3);
-  assert.equal(seen[2].tool_choice, 'none');
+  assert.equal(seen[2].tool_choice, undefined);
 });

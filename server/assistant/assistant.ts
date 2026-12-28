@@ -13,8 +13,8 @@
  *    it types anything into a page.
  *  - With its own memory it reaches per-person servers as an identity of its
  *    own (the hub's principal, suffixed with the assistant's id).
- *  - After the work, one more request without tools turns the full answer
- *    into the short message the person reads (replyInstruction, llm.ts).
+ *  - After the work, one more request turns the full answer into the short
+ *    message the person reads (replyInstruction, llm.ts).
  *  - A daily check-in, an ordinary automation in the thread, brings the person
  *    something only when there is something worth bringing; otherwise it
  *    answers NOTHING_TODAY and stays out of sight.
@@ -65,10 +65,12 @@ export function dailyPrompt(name: string, focus = ''): string {
 export const DAILY_PROMPT = dailyPrompt(ASSISTANT_NAME);
 
 /**
- * The last request of an assistant turn, without tools: the work is done and
- * above it, and this asks for the message the person will actually read. With
- * progress updates on, what it said while working was shown too, as messages
- * of their own, so it is told not to say them again.
+ * The last request of an assistant turn: the work is done and above it, and
+ * this asks for the message the person will actually read. With progress
+ * updates on, what it said while working was shown too, as messages of their
+ * own, so it is told not to say them again. Tools are kept in the request so
+ * the prefix stays cached; this instruction itself tells the model not to call
+ * them, and remote endpoints also keep tool_choice:none.
  */
 export const replyInstruction = (progress: boolean) => [
   progress
@@ -76,7 +78,7 @@ export const replyInstruction = (progress: boolean) => [
     : '[Now write the message the user will read. They see only this, not your work above.',
   'Text it like a message to a friend: usually one to three short sentences, plain words, no',
   'headings, no bullet lists unless they asked for a list, no em dashes (—). Keep links, key facts and numbers, and',
-  'name any file you made. Do not describe your process or repeat their question.]'
+  'name any file you made. Do not describe your process or repeat their question. Do not call any tools; write only that message.]'
 ].join(' ');
 
 /** Long enough, or shaped enough (headings, lists, tables), to read as a report rather than a message. */

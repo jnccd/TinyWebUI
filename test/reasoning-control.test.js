@@ -114,7 +114,8 @@ test('skip during a tool call abandons the tool and the final answer reasoning, 
     await finished;
 
     assert.equal(chatBodies.length, 2, 'one tool round and one final answer round');
-    assert.equal(chatBodies[1].tool_choice, 'none', 'the final answer is not allowed to call tools');
+    assert.equal(chatBodies[1].tool_choice, undefined, 'the final answer is not allowed to call tools');
+    assert.equal(chatBodies[1].messages.at(-1).role, 'user');
     assert.ok(controlBodies.some((b) => b.id === 'cmpl-2'), 'the final answer reasoning was ended too');
     assert.ok(run.events.some((e) => e.type === 'tool_call' && e.skip === true), 'the page is told the tool call can be skipped');
     assert.ok(run.events.some((e) => e.type === 'notice' && /skipped the tool work/.test(e.text)));

@@ -8,7 +8,7 @@ import { Store } from '../server/store/index.ts';
 import { DEFAULTS, configProblems } from '../server/config/config.ts';
 import { buildPatch, fromConfig } from '../web/src/panels/settings/draft.ts';
 import { createRuns } from '../server/chat/runs.ts';
-import { TITLE_PROMPT, cleanTitle, titleSource, writeTitle } from '../server/harness/title.ts';
+import { TITLE_INSTRUCTION, TITLE_PROMPT, cleanTitle, titleSource, writeTitle, writeTitleFromConversation } from '../server/harness/title.ts';
 
 /** A provider that answers title requests with the given titles and anything else with `answer`. */
 async function provider({ title = 'Paris trip planning', titles: titleList = null, answer = 'ok', delay = 0 } = {}) {
@@ -21,7 +21,7 @@ async function provider({ title = 'Paris trip planning', titles: titleList = nul
     req.on('data', (d) => { body += d; });
     req.on('end', () => {
       const b = JSON.parse(body);
-      const isTitle = b.messages[0].content === TITLE_PROMPT;
+      const isTitle = b.messages[0].content === TITLE_PROMPT || b.messages.at(-1)?.content === TITLE_INSTRUCTION;
       (isTitle ? titles : turns).push(b);
       order.push(isTitle ? 'title' : 'turn');
       const tone = isTitle ? (Array.isArray(titleList) ? titleList[Math.min(titleIndex++, titleList.length - 1)] : title) : answer;
@@ -116,6 +116,27 @@ test('the title request carries only the conversation, no tools and no thinking'
   } finally { p.close(); }
 });
 
+test('a local title request extends the chat prompt with the same system prompt and tools', async () => {
+  const p = await provider();
+  try {
+    const tools = [{ type: 'function', function: { name: 'search', description: 'find things', parameters: { type: 'object', properties: {} } } }];
+    const messages = [
+      { role: 'user', content: 'Help me plan Paris' },
+      { role: 'assistant', content: 'Louvre, then the Marais.' }
+    ];
+    const cfg = { baseUrl: p.baseUrl, apiKey: 'k', model: 'm', systemPrompt: 'sys' };
+    const title = await writeTitleFromConversation({ cfg, tools, messages, chatId: 'c1', emit: () => {} });
+    assert.equal(title, 'Paris trip planning');
+    const [req] = p.titles;
+    assert.equal(req.messages[0].role, 'system');
+    assert.equal(req.messages[0].content, 'sys');
+    assert.deepEqual(req.messages.slice(1, -1), messages);
+    assert.equal(req.messages.at(-1).content, TITLE_INSTRUCTION);
+    assert.deepEqual(req.tools, tools, 'the tool block stays for the prefix');
+    assert.equal(req.tool_choice, undefined, 'the title instruction, not tool_choice, stops tools');
+  } finally { p.close(); }
+});
+
 test('a new chat is named after the first answer, and the title request sees that answer', async () => {
   const p = await provider({ title: 'Aurora footage', answer: 'The video shows bright aurora over a snowy landscape.' });
   const store = new Store(':memory:');
@@ -125,10 +146,14 @@ test('a new chat is named after the first answer, and the title request sees tha
     store.messages.add(chat.id, { role: 'user', content: request });
     const events = await runTurn(store, chat, p, { titleFrom: request });
     assert.deepEqual(p.order, ['turn', 'title'], 'the title is asked only after the answer');
-    const source = p.titles[0].messages[1].content;
-    assert.match(source, /^Conversation so far:/);
-    assert.match(source, /User: https:\/\/youtu\.be\/example/);
-    assert.match(source, /Assistant: The video shows bright aurora over a snowy landscape\./);
+    const titleReq = p.titles[0];
+    assert.equal(titleReq.messages[0].content, p.turns[0].messages[0].content, 'same system prompt as the chat');
+    assert.deepEqual(titleReq.messages.slice(0, p.turns[0].messages.length), p.turns[0].messages,
+      'the title request extends the last chat prompt');
+    assert.equal(titleReq.messages[1].content, request);
+    assert.equal(titleReq.messages[2].content, 'The video shows bright aurora over a snowy landscape.');
+    assert.equal(titleReq.messages.at(-1).content, TITLE_INSTRUCTION);
+    assert.ok(!store.messages.list(chat.id).some((m) => m.content === TITLE_INSTRUCTION), 'the title instruction is never stored');
     assert.equal(store.chats.byId(chat.id).title, 'Aurora footage');
     assert.ok(events.some((e) => e.type === 'chat' && e.title === 'Aurora footage'));
     assert.equal(p.turns.length, 1, 'the turn itself ran as usual');
@@ -175,9 +200,10 @@ test('autoTitle every refreshes the title after each answer and keeps a manual r
     await runTurn(store, chat, p, { titleFrom: 'second', cfg: { autoTitle: 'every' } });
     assert.equal(store.chats.byId(chat.id).title, 'Second title');
     assert.equal(p.titles.length, 2);
-    assert.match(p.titles[1].messages[1].content, /User: first/);
-    assert.match(p.titles[1].messages[1].content, /User: second/);
-    assert.match(p.titles[1].messages[1].content, /Assistant: An answer\./);
+    assert.ok(p.titles[1].messages.some((m) => m.role === 'user' && m.content === 'first'));
+    assert.ok(p.titles[1].messages.some((m) => m.role === 'user' && m.content === 'second'));
+    assert.ok(p.titles[1].messages.some((m) => m.role === 'assistant' && m.content === 'An answer.'));
+    assert.equal(p.titles[1].messages.at(-1).content, TITLE_INSTRUCTION);
 
     store.chats.rename(chat.id, 'My own name', null);
     store.messages.add(chat.id, { role: 'user', content: 'third' });
@@ -233,8 +259,9 @@ test('a real server refreshes the title after every message until a manual renam
     assert.equal(await send('second'), 200);
     assert.equal((await (await fetch(`${base}/api/chats/every-title`)).json()).title, 'Second title');
     assert.equal(p.titles.length, 2);
-    assert.match(p.titles[1].messages[1].content, /User: first/);
-    assert.match(p.titles[1].messages[1].content, /User: second/);
+    assert.ok(p.titles[1].messages.some((m) => m.role === 'user' && m.content === 'first'));
+    assert.ok(p.titles[1].messages.some((m) => m.role === 'user' && m.content === 'second'));
+    assert.equal(p.titles[1].messages.at(-1).content, TITLE_INSTRUCTION);
 
     const renamed = await fetch(`${base}/api/chats/every-title`, {
       method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'My own name' })

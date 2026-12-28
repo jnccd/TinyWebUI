@@ -135,6 +135,8 @@ export interface RequestPlan {
   turn: ChatMessage[];
   tools: ToolDef[];
   lastCall: boolean;
+  /** False: the caller already put its own no-tools instruction in the messages. */
+  finalHint?: boolean;
   epochIndex: number;
   chatId?: string;
   relax?: boolean;

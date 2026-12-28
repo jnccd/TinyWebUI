@@ -11,6 +11,8 @@ import { join } from 'node:path';
 // slowly enough to queue something while it streams. Bodies are recorded.
 let script = [];
 let seen = [];
+/** The test that queues a burst gets a wider window; its provider replies wait for the burst. */
+let replyDelay = 250;
 const fake = createServer((req, res) => {
   if (req.method !== 'POST') { res.writeHead(404).end(); return; }
   let body = '';
@@ -26,7 +28,7 @@ const fake = createServer((req, res) => {
       res.write(`data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`);
       res.write('data: [DONE]\n\n');
       res.end();
-    }, 250);
+    }, replyDelay);
   });
 });
 const port = await new Promise((r) => fake.listen(0, '127.0.0.1', () => r(fake.address().port)));
@@ -148,16 +150,21 @@ test('a follow-up waits for the answer, then starts its own turn', async () => {
 });
 
 test('several queued messages keep their order: steering in the run, follow-ups one turn each', async () => {
-  const id = await begin('go', [{ call: true }, { text: 'a' }, { text: 'b' }, { text: 'c' }]);
-  await wait(50);
-  await queue(id, 'followup', 'f1');
-  await queue(id, 'steer', 's1');
-  await queue(id, 'steer', 's2');
-  await queue(id, 'followup', 'f2');
-  const chat = await idle(id);
-  assert.deepEqual(shape(chat), [
-    'user:go', 'assistant', 'tool', 'user:s1', 'user:s2', 'assistant', 'user:f1', 'assistant', 'user:f2', 'assistant'
-  ]);
+  replyDelay = 800;
+  try {
+    const id = await begin('go', [{ call: true }, { text: 'a' }, { text: 'b' }, { text: 'c' }]);
+    await wait(50);
+    await queue(id, 'followup', 'f1');
+    await queue(id, 'steer', 's1');
+    await queue(id, 'steer', 's2');
+    await queue(id, 'followup', 'f2');
+    const chat = await idle(id);
+    assert.deepEqual(shape(chat), [
+      'user:go', 'assistant', 'tool', 'user:s1', 'user:s2', 'assistant', 'user:f1', 'assistant', 'user:f2', 'assistant'
+    ]);
+  } finally {
+    replyDelay = 250;
+  }
 });
 
 test('a retried submit is not queued twice, and a reload sees the queue and each message once', async () => {

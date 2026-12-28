@@ -130,9 +130,11 @@ place, `server/assistant/assistant.ts`, from its definition:
   as a separate identity of the same person, so its data stays apart. The
   shared memory store is under **Settings → Memories**, which reuses the
   server's own per-person management view.
-- **How it answers.** After the work, one more request without tools turns a
-  report-shaped answer into the short message the person reads. The full
-  answer stays stored, folded into the activity.
+- **How it answers.** After the work, one more request turns a report-shaped
+  answer into the short message the person reads. The tool block stays in that
+  request on local engines so the prefix cache survives, with a final no-tools
+  instruction; remote endpoints keep `tool_choice: none`. The full answer stays
+  stored, folded into the activity.
 - **When it speaks first.** A daily check-in is an ordinary automation in the
   thread. When there is nothing worth saying, it answers `NOTHING_TODAY` and
   stays out of sight.
@@ -172,6 +174,24 @@ moved on is not paid for again. The tool's text gets one fixed line,
 whose entry takes no images is never sent a picture. One that refuses them
 anyway has them dropped for the rest of the run, like a knob the provider
 refuses, and the turn goes on from the text.
+
+### Keeping the local prefix warm
+
+Local engines cache one prompt prefix and reprocess it when the start changes.
+The chat keeps its system prompt and tool list stable, appends history, and
+uses `tool_choice: none` only on remote endpoints. On a local engine that would
+make Strata drop the tool definitions, so final passes keep the tools: the
+assistant's reply instruction tells it not to call them, and a forced answer
+appends a user-level "tool use is now closed" hint. The hint is the tail of
+that one request and is not stored, so the next request still shares the whole
+history before it.
+
+The title request uses the chat's own system prompt, tools and stored history
+and appends its title instruction. It therefore extends the last chat prompt
+instead of replacing it. Remote endpoints keep the shorter, standalone title
+prompt. Compaction necessarily changes the prefix (the checkpoint enters the
+system prompt and old turns leave), so its summary stays a separate request;
+it cannot preserve the beginning for the request that follows it.
 
 ### Images people attach
 

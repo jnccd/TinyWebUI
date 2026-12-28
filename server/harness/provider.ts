@@ -39,7 +39,7 @@ export function isOpenRouter(cfg: Pick<ProviderConfig, 'baseUrl'>): boolean {
 }
 
 /** Loopback and LAN endpoints: a local runtime, whatever model it is serving. */
-function isLocal(cfg: ProviderConfig) {
+export function isLocalEndpoint(cfg: Pick<ProviderConfig, 'baseUrl'>) {
   let host = '';
   try { host = new URL(cfg.baseUrl || '').hostname.toLowerCase(); } catch { return false; }
   return host === 'localhost' || host === '::1' || host === 'host.docker.internal'
@@ -87,7 +87,7 @@ export function cacheMode(cfg: ProviderConfig): Exclude<CacheMode, 'auto'> {
   }
   // Local runtimes cache the prefix themselves and are the strictest about
   // request shape. Never shape their wire.
-  if (isLocal(cfg)) return 'implicit';
+  if (isLocalEndpoint(cfg)) return 'implicit';
   // A direct Anthropic-compatible endpoint is the one remaining case worth
   // marking; anything else we have not identified gets the safe path.
   return NATIVE_ANTHROPIC.test(cfg.model || '') ? 'explicit' : 'implicit';
@@ -275,6 +275,18 @@ const OPTIONAL = [
 export const PICTURE_TAIL_TEXT = 'The page as it looks now, from the last tool call. Not a message from the user.';
 
 /**
+ * How a local forced-final pass stops the model using tools without asking the
+ * engine to drop the tool definitions from the prompt. Strata removes the tools
+ * under `tool_choice: "none"`, which changes the prompt's start and loses the
+ * cached prefix; a user message at the end keeps the definitions, and the rest
+ * of the conversation, byte-identical. The assistant's reply pass puts its own
+ * equivalent instruction in replyInstruction and skips this one. The next
+ * request naturally omits this hint, so the history it shares with the final
+ * pass is still a prefix.
+ */
+export const FINAL_NO_TOOLS_HINT = 'Tool use is now closed. Do not call any tools. Answer the user directly from the conversation and the tool results already gathered; write the final answer now.';
+
+/**
  * The newest pictures tools made this run, as one message after all the rest,
  * or null when there are none to send. They are never part of the history:
  * each request carries only the current ones, at its very end, behind the
@@ -297,11 +309,18 @@ function pictureTail(cfg: ProviderConfig, pictures: RequestPlan['pictures'], dis
 }
 
 /** Builds one request body, leaving out whatever this endpoint has refused. */
-export function buildBody(cfg: ProviderConfig, { turn, tools, lastCall, epochIndex, chatId, relax, pictures }: RequestPlan,
+export function buildBody(cfg: ProviderConfig, { turn, tools, lastCall, finalHint = true, epochIndex, chatId, relax, pictures }: RequestPlan,
   disabled: Set<string>): RequestBody {
   const messages = buildMessages(disabled.has('cache') ? { ...cfg, cache: false } : cfg, turn, epochIndex);
   const tail = pictureTail(cfg, pictures, disabled);
   if (tail) messages.push(tail);
+  // Local engines may only stop tools by rendering a different prompt for
+  // tool_choice:none. Keep their tools and stop calls with an instruction at
+  // the end instead; `tool_choice:none` stays for remote endpoints that do not
+  // remove the definitions.
+  if (lastCall && finalHint && tools.length && isLocalEndpoint(cfg)) {
+    messages.push({ role: 'user', content: FINAL_NO_TOOLS_HINT });
+  }
   const body: RequestBody = {
     // Gateway-specific routing/knobs first, so nothing below can be clobbered.
     ...(cfg.extraBody || {}),
@@ -340,10 +359,11 @@ export function buildBody(cfg: ProviderConfig, { turn, tools, lastCall, epochInd
   if (cfg.reasoningControl) body.reasoning_control = true;
   if (cfg.thinkingLevel && !disabled.has('thinking')) applyThinking(body, cfg, cfg.thinkingLevel);
   if (tools.length) {
-    // The tool block stays in the request even on the final pass: dropping it
-    // would change the cached prefix. `tool_choice: none` is what blocks the call.
+    // Keep the tool block on final passes too; for remote endpoints
+    // tool_choice:none blocks calls without changing the definitions they
+    // cache. Local endpoints get the block unchanged and FINAL_NO_TOOLS_HINT.
     body.tools = tools;
-    if (lastCall && !disabled.has('tool_choice')) body.tool_choice = 'none';
+    if (lastCall && !isLocalEndpoint(cfg) && !disabled.has('tool_choice')) body.tool_choice = 'none';
   }
   return body;
 }

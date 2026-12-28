@@ -64,6 +64,13 @@ export interface AssistantRun {
   persona: string | null;
 }
 
+/** What a finished run can hand its title request: the exact final prompt prefix. */
+export interface FinalPromptContext {
+  cfg: Config;
+  tools: ToolDef[];
+  messages: ChatMessage[];
+}
+
 /**
  * One chat turn: compacts old turns before requests when the selected model's
  * window is filling, then drives the generic loop in agent.js with TinyWebUI's
@@ -96,6 +103,7 @@ export async function runChat({
   // The provider completion currently streaming, for llama.cpp's reasoning
   // control: set once its id arrives and cleared when that round is over.
   onCompletion = null,
+  onFinalPrompt = null,
   skipSignal = undefined
 }: {
   cfg: Config; chatId: string; store: Store; tools: ToolDef[]; mcpServers?: string[] | null; hub: McpHub; emit: Emit; signal?: AbortSignal; entryId?: string | null;
@@ -103,6 +111,8 @@ export async function runChat({
   takeInput?: (() => QueuedItem[] | Promise<QueuedItem[]>) | null; askUser?: ((request: AskRequest) => Promise<AskOutcome>) | null;
   assistant?: AssistantRun | null;
   onCompletion?: ((active: { cfg: Config; id: string } | null) => void) | null;
+  /** Gives a caller the final system prompt, tools and history for a cache-safe title request. */
+  onFinalPrompt?: ((context: FinalPromptContext) => void) | null;
   /** The user asked for the final answer now: skip waiting on tools without stopping the turn. */
   skipSignal?: AbortSignal;
 }): Promise<string | null> {
@@ -267,10 +277,10 @@ export async function runChat({
   const saved: SavedRound[] = [];
 
   /** One request, with one emergency compaction if the provider says it is too large. */
-  async function sendTurn(messages: ChatMessage[], lastCall: boolean, pictures: Picture[] | undefined) {
+  async function sendTurn(messages: ChatMessage[], lastCall: boolean, pictures: Picture[] | undefined, finalHint = true) {
     await compactBeforeRequest(messages, pictures);
     const send = () => streamTurn({
-      cfg, entryId, chatId, store, emit, signal, disabled, tools, messages, lastCall, pictures, plain: Boolean(assistant?.plain),
+      cfg, entryId, chatId, store, emit, signal, disabled, tools, messages, lastCall, finalHint, pictures, plain: Boolean(assistant?.plain),
       attributionContext: { systemParts, owner },
       onCompletion: (id) => onCompletion?.(id ? { cfg, id } : null),
       onSaved: (round) => saved.push(round)
@@ -325,17 +335,22 @@ export async function runChat({
   });
   // The assistant's reply: the work above ends in a full answer; one more
   // request turns it into the short message the person reads. Same tools and
-  // prefix (tool_choice none), so it mostly reads from the cache. The full
-  // answer stays stored, and is folded into the activity like any note.
+  // prefix, so it mostly reads from the cache. Local engines keep the tool
+  // block and get a final no-tools hint; remote ones keep tool_choice:none.
+  // The full answer stays stored, and is folded into the activity like any note.
   const draft = saved.at(-1);
   if (assistant?.replyPass && draft && !draft.assistant.tool_calls?.length && !signal?.aborted
       && needsReply(String(draft.assistant.content ?? ''), saved.some((x) => x.assistant.tool_calls?.length))) {
     const replyBase = repairToolHistory(load().map((r) => toWire(r)));
     emit({ type: EVENT.REPLY });
     const replyRequest = [...replyBase, { role: 'user' as const, content: replyInstruction(cfg.progressUpdates === true) }];
-    const reply = await sendTurn(replyRequest, true, undefined);
+    const reply = await sendTurn(replyRequest, true, undefined, false);
     appended.push(reply);
   }
+
+  // A cache-safe title request needs the same system prompt, tools and stored
+  // history the chat just used. This is the final history, after any reply pass.
+  onFinalPrompt?.({ cfg, tools, messages: repairToolHistory(load().map((r) => toWire(r))) });
 
   // Hand the client the exact turns we appended -- including tool calls
   // and results -- so the next request replays an identical prefix.
@@ -423,11 +438,11 @@ export function prefixFingerprint(body: Pick<RequestBody, 'tools' | 'messages'>,
   return { tools, chain, matched, previous: previous ? previous.length : null };
 }
 
-async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled, tools, messages, lastCall, pictures, attributionContext, onCompletion, onSaved, plain = false }: {
+async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled, tools, messages, lastCall, finalHint = true, pictures, attributionContext, onCompletion, onSaved, plain = false }: {
   // plain: the assistant chat's, whose text never carries an em dash (noEmDash).
   plain?: boolean;
   cfg: Config; entryId: string | null; chatId: string; store: Store; emit: Emit; signal?: AbortSignal; disabled: Set<string>; tools: ToolDef[];
-  messages: ChatMessage[]; lastCall: boolean;
+  messages: ChatMessage[]; lastCall: boolean; finalHint?: boolean;
   // The newest pictures tools made this run; the reply pass sends none, since it only writes text.
   pictures?: Picture[];
   attributionContext: Parameters<typeof attributeRequest>[1]; onCompletion?: (id: string | null) => void; onSaved?: (round: SavedRound) => void;
@@ -438,7 +453,7 @@ async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled,
   let firstTokenAt = 0;
   let finishedAt = 0;
   let serverTimings: UpstreamTimings | null = null;
-  const request = () => post(cfg, { turn: messages, tools, lastCall, epochIndex: -1, chatId, pictures,
+  const request = () => post(cfg, { turn: messages, tools, lastCall, finalHint, epochIndex: -1, chatId, pictures,
     onRequest: (body) => {
       startedAt = Date.now();
       input = attributeRequest(body, attributionContext);

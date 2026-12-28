@@ -255,8 +255,7 @@ test('end to end: an assistant turn works, reacts, then texts back; typing waits
 
     // 1. Work, react, a long draft, then the reply pass.
     fake.setScript((body) => {
-      const last = body.messages.at(-1);
-      if (last.role === 'user' && last.content === replyInstruction(false)) return { content: 'It ships Friday 🎉' };
+      if (body.messages.some((m: any) => m.role === 'user' && m.content === replyInstruction(false))) return { content: 'It ships Friday 🎉' };
       if (lastIsTool(body)) return body.messages.filter((m: any) => m.role === 'tool').length === 1
         ? call('c2', 'react', { emoji: '🔥' })
         : { content: '## The camera\n\n- ships Friday\n- preorders open now\n- here are all the details...' };
@@ -273,7 +272,8 @@ test('end to end: an assistant turn works, reacts, then texts back; typing waits
     assert.ok(replyAt > 0, 'the reply starts after the work');
     assert.equal(events.slice(replyAt).filter((e) => e.type === 'text').map((e) => e.delta).join(''), 'It ships Friday 🎉');
     const last = fake.requests.at(-1);
-    assert.equal(last.tool_choice, 'none', 'the reply pass is offered no tool');
+    assert.equal(last.tool_choice, undefined, 'the reply pass does not remove the tools from the prompt');
+    assert.match(last.messages.at(-1).content, /Do not call any tools; write only that message/);
     assert.deepEqual(last.tools, fake.requests[0].tools, 'same tool block, so the prefix stays cached');
     assert.ok(fake.requests[0].tools.some((t: any) => t.function.name === 'react'), 'react is offered here');
     assert.match(fake.requests[0].messages[0].content, /personal assistant/);

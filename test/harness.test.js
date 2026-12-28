@@ -6,6 +6,7 @@ import { createServer } from 'node:http';
 
 import { Store } from '../server/store/index.ts';
 import { runChat } from '../server/chat/llm.ts';
+import { buildBody, FINAL_NO_TOOLS_HINT } from '../server/harness/provider.ts';
 import { manageAutomation, runMessage } from '../server/automations/automation.ts';
 
 /** A provider that plays back one scripted reply per request and records every body. */
@@ -103,6 +104,18 @@ test('malformed arguments are refused, not run on defaults', async () => {
   assert.match(result.content, /tool was not called/);
 });
 
+test('a local final pass keeps the tools and stops calls with a hint; a remote one keeps tool_choice none', () => {
+  const plan = { turn: [{ role: 'user', content: 'go' }], tools: TOOLS, lastCall: true, epochIndex: -1 };
+  const local = buildBody({ baseUrl: 'http://127.0.0.1:8080/v1', model: 'm', systemPrompt: 'sys' }, plan, new Set());
+  assert.deepEqual(local.tools, TOOLS, 'local engines keep the tool block in the prompt');
+  assert.equal(local.tool_choice, undefined);
+  assert.equal(local.messages.at(-1).content, FINAL_NO_TOOLS_HINT);
+  const remote = buildBody({ baseUrl: 'https://api.example.com/v1', model: 'm', systemPrompt: 'sys' }, plan, new Set());
+  assert.deepEqual(remote.tools, TOOLS);
+  assert.equal(remote.tool_choice, 'none');
+  assert.notEqual(remote.messages.at(-1).content, FINAL_NO_TOOLS_HINT);
+});
+
 test('three failed results from one tool force a final tools-disabled answer', async () => {
   const { hub, seen, rows, events } = await drive([
     { calls: [['search', '{"q":"1"}']] },
@@ -113,7 +126,8 @@ test('three failed results from one tool force a final tools-disabled answer', a
 
   assert.equal(hub.calls.length, 3, 'the third failure is the last call tried');
   assert.equal(seen.length, 4, 'the next round is the answer, not another tool call');
-  assert.equal(seen[3].tool_choice, 'none');
+  assert.equal(seen[3].tool_choice, undefined);
+  assert.equal(seen[3].messages.at(-1).content, FINAL_NO_TOOLS_HINT);
   assert.ok(events.some((e) => e.type === 'notice' && /repeating without making progress/.test(e.text)));
   assert.match(rows.filter((r) => r.role === 'tool').at(-1).content, /Repeated failures from "search"/);
   assert.equal(rows.at(-1).content, 'Answer from what was already gathered.');
@@ -135,7 +149,8 @@ test('three repeated successful results from one read-only tool force a final an
 
   assert.equal(hub.calls.length, 4, 'the fourth identical result is the last call tried');
   assert.equal(seen.length, 5, 'the next round is the tools-disabled answer');
-  assert.equal(seen[4].tool_choice, 'none');
+  assert.equal(seen[4].tool_choice, undefined);
+  assert.equal(seen[4].messages.at(-1).content, FINAL_NO_TOOLS_HINT);
   assert.ok(events.some((e) => e.type === 'notice' && /repeating without making progress/.test(e.text)));
   assert.match(rows.filter((r) => r.role === 'tool').at(-1).content, /No new information from "search" after repeated calls/);
   assert.equal(rows.at(-1).content, 'Answer from what I have.');
@@ -155,7 +170,8 @@ test('a large repeated result is no progress even without a read-only annotation
   });
 
   assert.equal(hub.calls.length, 4);
-  assert.equal(seen[4].tool_choice, 'none');
+  assert.equal(seen[4].tool_choice, undefined);
+  assert.equal(seen[4].messages.at(-1).content, FINAL_NO_TOOLS_HINT);
   assert.match(rows.filter((r) => r.role === 'tool').at(-1).content, /No new information from "search"/);
 });
 
@@ -223,7 +239,12 @@ test('the last budgeted round says the budget is spent, and the final pass has t
   ], { cfg: { maxToolRounds: 2 } });
 
   assert.match(rows.filter((r) => r.role === 'tool').at(-1).content, /Tool budget spent \(2 rounds used\)/);
-  assert.equal(seen.at(-1).tool_choice, 'none');
+  assert.equal(seen.at(-1).tool_choice, undefined);
+  assert.equal(seen.at(-1).messages.at(-1).content, FINAL_NO_TOOLS_HINT);
+  assert.ok(!rows.some((r) => r.content === FINAL_NO_TOOLS_HINT), 'the hint is never stored');
+  assert.deepEqual(seen.at(-1).messages.slice(0, seen.at(-2).messages.length), seen.at(-2).messages,
+    'the forced final pass leaves the earlier prompt unchanged');
+  assert.deepEqual(seen.at(-1).tools, seen.at(-2).tools);
 });
 
 

@@ -2,7 +2,7 @@ import { isNothingToday } from '../../shared/assistant.ts';
 import { appendAttachmentNotes } from '../../shared/attachment_note.ts';
 import { randomUUID } from 'node:crypto';
 import { ASSISTANT_KIND, REACT, TINY_ID, resolveAssistant, toolAllowed, approvalPolicy, type ResolvedAssistant } from '../assistant/assistant.ts';
-import { runChat } from './llm.ts';
+import { runChat, type FinalPromptContext } from './llm.ts';
 import { createSessionLimiter } from './session_limiter.ts';
 import { effectiveConfig, findConnector, findEntry, mcpServersOf, takesImages, thinkingFor, usesTools } from '../config/models.ts';
 import { roleSettingsFor } from '../access/policy.ts';
@@ -10,9 +10,9 @@ import { logger } from '../log.ts';
 import { leavesOut, type ToolPrefs } from '../../shared/tool_prefs.ts';
 import type { ChatToolsReply, McpServerGroup } from '../../shared/api.ts';
 import { EVENT, ERROR_KIND } from '../../shared/events.ts';
-import { ConnectionError } from '../harness/provider.ts';
+import { ConnectionError, isLocalEndpoint } from '../harness/provider.ts';
 import { AUX_KIND, CORPUS, type Store } from '../store/index.ts';
-import { titleSource, writeTitle } from '../harness/title.ts';
+import { titleSource, writeTitle, writeTitleFromConversation } from '../harness/title.ts';
 import { localInferenceEndpoint, reasoningControlSupported, skipReasoning as skipProviderReasoning } from '../harness/reasoning_control.ts';
 import type { ChatRow, QueuedItem, QuestionStatus } from '../store/chats.ts';
 import type { UserRole } from '../store/users.ts';
@@ -360,17 +360,26 @@ export function createRuns(app: RunsApp) {
      * as a chat event. Its notices are dropped: a title is not worth a line in
      * the transcript.
      */
-    function nameChat(cfg: Config, request: string, from: string): Promise<void> {
+    function nameChat(cfg: Config, request: string, from: string, finalPrompt: FinalPromptContext | null = null): Promise<void> {
       const rows = store.messages.list(chat.id);
-      return writeTitle({
-        cfg, source: titleSource(rows, request), emit: () => {}, signal: AbortSignal.timeout(60_000),
-        onUsage: (usage) => { if (usage) store.usage.addAuxiliary(chat.id, { kind: AUX_KIND.TITLE, model: cfg.model, usage }); }
-      }).then((title) => {
-        if (title && !run.ac.signal.aborted && store.chats.retitle(chat.id, from, title)) emit({ type: EVENT.CHAT, id: chat.id, title });
+      const onUsage = (usage: { [key: string]: unknown } | null) => {
+        if (usage) store.usage.addAuxiliary(chat.id, { kind: AUX_KIND.TITLE, model: (finalPrompt?.cfg ?? cfg).model, usage });
+      };
+      const title = finalPrompt && isLocalEndpoint(finalPrompt.cfg)
+        ? writeTitleFromConversation({
+          cfg: finalPrompt.cfg, tools: finalPrompt.tools, messages: finalPrompt.messages, chatId: chat.id,
+          emit: () => {}, signal: AbortSignal.timeout(60_000), onUsage
+        })
+        : writeTitle({
+          cfg, source: titleSource(rows, request), emit: () => {}, signal: AbortSignal.timeout(60_000), onUsage
+        });
+      return title.then((name) => {
+        if (name && !run.ac.signal.aborted && store.chats.retitle(chat.id, from, name)) emit({ type: EVENT.CHAT, id: chat.id, title: name });
       }).catch((err) => { if (!run.ac.signal.aborted) titleLog.warn(`naming chat ${chat.id} failed: ${err.message}`); });
     }
     let titling: Promise<void> | null = null;
     let titleCfg: Config | null = null;
+    let finalPrompt: FinalPromptContext | null = null;
     // The stand-in title when the run began: a rename made while the answer or
     // the title request was in flight must win over the generated title.
     const titleAtStart = store.chats.byId(chat.id)?.title ?? chat.title;
@@ -411,6 +420,7 @@ export function createRuns(app: RunsApp) {
           contextWindow: entry?.contextWindow ?? null,
           skipSignal: run.skipAc.signal,
           onCompletion: (completion) => { run.completion = completion; },
+          onFinalPrompt: (context) => { finalPrompt = context; },
           assistant: assistant && {
             policy: approvalPolicy(assistant.approval, app.hub), screenshots: assistant.screenshots, plain: assistant.plain,
             replyPass: assistant.replyPass, persona: assistant.memory === 'own' ? assistant.id : null
@@ -428,7 +438,7 @@ export function createRuns(app: RunsApp) {
           // stop, which should end at once. Later, the sidebar's poll picks it up.
           if (!titling && titleCfg && titleFrom?.trim() && titleCfg.autoTitle !== false
               && !assistantOf(chat.id) && store.chats.byId(chat.id)?.title_manual !== 1) {
-            titling = nameChat(titleCfg, titleFrom, titleAtStart);
+            titling = nameChat(titleCfg, titleFrom, titleAtStart, finalPrompt);
           }
           if (titling && !run.ac.signal.aborted) {
             let wait: NodeJS.Timeout | undefined;
