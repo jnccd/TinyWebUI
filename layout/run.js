@@ -88,6 +88,12 @@ async function seed(dbPath) {
     // Enough chats that the list scrolls, so the last row's menu meets the list's bottom edge.
     const day = 24 * 3600 * 1000;
     for (let i = 1; i <= 16; i++) store.chats.create({ title: `Another chat ${i} with a title long enough to be cut`, createdAt: Date.now() - i * day });
+    // An unread chat with an answer longer than the viewport: opening it should
+    // land on the answer's first line, not at its end.
+    const unread = store.chats.create({ title: 'Unread answer start' });
+    store.messages.add(unread.id, { role: 'user', content: 'Summarise the report.' });
+    store.chats.deliver(unread.id, store.messages.add(unread.id, { role: 'assistant',
+      content: Array.from({ length: 24 }, (_, i) => `Section ${i + 1}. ${'The report needs a slow read, and its important finding still has to survive the first screen. '.repeat(3)}`).join('\n\n') }));
     const filed = store.chats.create({ title: 'A chat in a folder' });
     store.chats.organize(filed.id, { folder: 'Research' }, ALL_USERS);
     // Assistants: one with a long name and description, a thread with a long message, so rows and the header must truncate.
@@ -355,6 +361,26 @@ const STATES = [
     await page.locator('.activity-row').last().click();
     await page.locator('.tool-step-head').first().click();
     await page.locator('.activity.open').evaluate(el => el.scrollIntoView({ block: 'start' }));
+    return true;
+  } },
+  { name: 'unread chat starts at its answer', run: async (page, shape) => {
+    await showSidebar(page, shape);
+    await page.locator('#side .chat-item', { hasText: 'Unread answer start' }).click();
+    await page.waitForSelector('#log .msg.assistant.answer.final');
+    await page.waitForFunction(() => {
+      const log = document.getElementById('log');
+      const answer = document.querySelector('#log .msg.assistant.answer.final');
+      if (!log || !answer) return false;
+      const gap = answer.getBoundingClientRect().top - log.getBoundingClientRect().top;
+      return gap >= 14 && gap <= 18;
+    });
+    const gap = await page.evaluate(() => {
+      const log = document.getElementById('log');
+      const answer = document.querySelector('#log .msg.assistant.answer.final');
+      return answer.getBoundingClientRect().top - log.getBoundingClientRect().top;
+    });
+    assert.ok(gap >= 14 && gap <= 18, `the unread answer starts ${Math.round(gap)}px below the log top`);
+    await page.waitForSelector('.jump-latest');
     return true;
   } },
   { name: 'long chat', path: `/?chat=${CHAT_ID}`, run: async () => true },

@@ -373,7 +373,9 @@ not part of `npm test`; run it before shipping a change to the page.
 - **One reading position:** the transcript follows an answer only while the
   reader is at the bottom. Once the answer's first line reaches the top, with a
   small gap above it, the scroll stays there so the message can be read from
-  its beginning while the rest arrives. Scrolling up leaves the view untouched,
+  its beginning while the rest arrives. Opening an unread chat starts at the
+  first unread answer in the same position, loading the older history page when
+  that answer is outside the latest one. Scrolling up leaves the view untouched,
   including when the turn ends. The newest turn stays rendered: skipping it
   with `content-visibility` collapsed the scroll height at the finish and put
   the reader back at the bottom.

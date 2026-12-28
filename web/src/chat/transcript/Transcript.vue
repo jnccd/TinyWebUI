@@ -20,7 +20,7 @@ const chat = useChat();
 const assistants = useAssistant();
 const log = ref<HTMLElement>();
 const wrap = ref<HTMLElement>();
-const { pinned, pin, atEnd } = useStickToBottom(log, wrap);
+const { pinned, pin, anchorTo, atEnd } = useStickToBottom(log, wrap);
 // Which stored question each answer belongs to: edit, delete and fork name it.
 const seqs = computed(() => questionSeqs(chat.model));
 const questions = computed(() => {
@@ -114,12 +114,61 @@ const dividers = computed(() => {
   return out;
 });
 
-// A chat switch always lands on the newest message, whatever the chat before
-// it was scrolled to; so does sending, which is a clear "show me the reply".
+// A chat switch lands on the newest message, except an unread one: there the
+// reader starts at the first unread answer, the same place a streaming answer
+// stops. Sending is a clear "show me the reply", so it still pins to the end.
 // A same-chat reload after a turn (the seqs syncing) must not pull a reader
 // who had scrolled up back to the bottom.
+function unreadItem(seq: number): Item | null {
+  const answer = chat.model.items.find((item) => item.kind === 'turn' && item.done && shown(item) && item.answerSeq === seq);
+  if (answer) return answer;
+  return chat.model.items.find((item) => item.kind === 'user' && item.seq === seq && shown(item)) ?? null;
+}
+
+function unreadNode(seq: number): HTMLElement | null {
+  const item = unreadItem(seq);
+  if (!item) return null;
+  const roots = wrap.value?.querySelectorAll<HTMLElement>('[data-item]') ?? [];
+  const root = [...roots].find((el) => el.dataset.item === item.id);
+  if (!root) return null;
+  return item.kind === 'turn' ? root.querySelector<HTMLElement>('[data-part="answer"]') : root;
+}
+
+let unreadRun = 0;
+async function startAtUnread() {
+  const seq = chat.model.firstUnreadSeq;
+  const id = chat.model.chat.id;
+  if (seq == null || !id) return;
+  const run = ++unreadRun;
+  // Let go of the bottom before a history page can swap the model in.
+  pinned.value = false;
+  historyStart.value = null;
+  await nextTick();
+  if (run !== unreadRun || chat.model.chat.id !== id) return;
+  if (!unreadNode(seq)) {
+    if (!await chat.ensureHistorySeq(seq)) {
+      if (run === unreadRun && chat.model.chat.id === id) nextTick(pin);
+      return;
+    }
+    if (run !== unreadRun || chat.model.chat.id !== id) return;
+    historyStart.value = null;
+    await nextTick();
+  }
+  await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  if (run !== unreadRun || chat.model.chat.id !== id || pinned.value) return;
+  const target = unreadNode(seq);
+  if (target) anchorTo(target);
+  else nextTick(pin);
+}
+
 watch(() => chat.model, (now, before) => {
-  if (!before || now.chat.id !== before.chat.id || pinned.value) nextTick(pin);
+  const switched = !before || now.chat.id !== before.chat.id;
+  if (switched) {
+    if (now.firstUnreadSeq != null) { void startAtUnread(); return; }
+    nextTick(pin);
+    return;
+  }
+  if (pinned.value) nextTick(pin);
 });
 watch(() => chat.model.items.length, (n, before) => {
   const last = chat.model.items[n - 1];

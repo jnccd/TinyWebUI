@@ -148,6 +148,27 @@ export function useStickToBottom(scroller: Ref<HTMLElement | undefined>, content
     requestAnimationFrame(() => { if (pinned.value) toBottom(); });
   }
 
+  /**
+   * Stop at the top of a message instead of at the bottom, the same state the
+   * final answer reaches while streaming. A short message that cannot reach the
+   * top stays pinned to the bottom, so it still counts as read.
+   */
+  function anchorTo(target: HTMLElement) {
+    const el = scroller.value;
+    if (!el) return;
+    capTarget = null;
+    const top = target.getBoundingClientRect().top - el.getBoundingClientRect().top;
+    const anchored = el.scrollTop + top - TOP_PAD;
+    const max = Math.max(0, el.scrollHeight - el.clientHeight);
+    if (max > 0 && anchored < max - 0.5) {
+      pinned.value = false;
+      readerLeft = true;
+      scrollTo(el, Math.max(0, anchored));
+    } else {
+      pin();
+    }
+  }
+
   onMounted(() => {
     observer = new ResizeObserver(follow);
     if (scroller.value) observer.observe(scroller.value);
@@ -173,5 +194,5 @@ export function useStickToBottom(scroller: Ref<HTMLElement | undefined>, content
     window.removeEventListener('keydown', onKey);
   });
 
-  return { pinned, pin, toBottom, atEnd: () => Boolean(scroller.value && atBottom(scroller.value)) };
+  return { pinned, pin, anchorTo, toBottom, atEnd: () => Boolean(scroller.value && atBottom(scroller.value)) };
 }

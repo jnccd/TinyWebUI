@@ -233,7 +233,7 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
         ...(slice ? { page: slice.page } : {}),
         running: Boolean(live),
         unreadThrough: store.chats.unread(found.id).through,
-        firstUnreadSeq: found.kind ? store.chats.firstUnreadSeq(found.id, auth.userId) : null,
+        firstUnreadSeq: store.chats.firstUnreadSeq(found.id, auth.userId),
         queued: store.chats.listQueued(found.id),
         tasks: store.chats.visibleTasks(found.id),
         documents: store.documents.list(found.id)
