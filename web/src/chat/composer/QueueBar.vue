@@ -46,6 +46,10 @@ async function drop(id: string, item: Parameters<typeof chat.removeQueued>[0]) {
           {{ q.kind === 'steer' ? 'next step' : 'after this' }}
         </span>
         <span class="queued-text">{{ q.content }}</span>
+        <span v-if="(q.documents?.length || 0) + (q.images?.length || 0)" class="queued-files"
+              :title="`${(q.documents?.length || 0) + (q.images?.length || 0)} file${(q.documents?.length || 0) + (q.images?.length || 0) === 1 ? '' : 's'} attached`">
+          <Icon name="paperclip" size=".8rem" />{{ (q.documents?.length || 0) + (q.images?.length || 0) }}
+        </span>
         <button type="button" class="queued-drop" aria-label="Remove queued message" :disabled="removing.has(q.id)" @click="drop(q.id, q)">×</button>
       </div>
     </div>

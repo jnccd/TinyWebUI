@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { attributeRequest, completeAttribution, markFinal, type InputEstimate, type SystemPart } from '../harness/attribution.ts';
 import { toWire, parseColumn, AUX_KIND, ALL_USERS, type Store } from '../store/index.ts';
 import type { MessageRow, NewMessage } from '../store/messages.ts';
+import type { QueuedItem } from '../store/chats.ts';
+import { appendAttachmentNotes } from '../../shared/attachment_note.ts';
 import type { PrefixFingerprint, StoredUsage } from '../store/usage.ts';
 import type { Config } from '../config/config.ts';
 import type { McpHub } from '../mcp.ts';
@@ -78,8 +80,8 @@ export async function runChat({
   approve = null,
   // Extra lifecycle hooks (see agent.js), run after the built-in ones.
   hooks = {},
-  // () => string[]: steering input queued while this run works, taken at each
-  // safe boundary. Persisted and shown as ordinary user messages.
+  // () => QueuedItem[]: steering input queued while this run works, taken at
+  // each safe boundary. Persisted and shown as ordinary user messages.
   takeInput = null,
   // ({ question, choices, allowFreeText }) => Promise<{ answered, answer? , reason? }>:
   // puts an ask_user question to the user. Absent on unattended runs.
@@ -98,7 +100,7 @@ export async function runChat({
 }: {
   cfg: Config; chatId: string; store: Store; tools: ToolDef[]; mcpServers?: string[] | null; hub: McpHub; emit: Emit; signal?: AbortSignal; entryId?: string | null;
   historyFromSeq?: number | null; unattended?: boolean; approve?: Approve | null; hooks?: Hooks; contextWindow?: number | null;
-  takeInput?: (() => string[] | Promise<string[]>) | null; askUser?: ((request: AskRequest) => Promise<AskOutcome>) | null;
+  takeInput?: (() => QueuedItem[] | Promise<QueuedItem[]>) | null; askUser?: ((request: AskRequest) => Promise<AskOutcome>) | null;
   assistant?: AssistantRun | null;
   onCompletion?: ((active: { cfg: Config; id: string } | null) => void) | null;
   /** The user asked for the final answer now: skip waiting on tools without stopping the turn. */
@@ -295,11 +297,15 @@ export async function runChat({
       onEvent: emit,
       streamTurn: ({ messages, lastCall, pictures }) => sendTurn(messages, lastCall, pictures),
       executeToolBatch: tools_.execute,
-      pendingInput: takeInput && (async () => (await takeInput()).map((content) => {
-        const msg = { role: 'user' as const, content };
+      pendingInput: takeInput && (async () => (await takeInput()).map((item) => {
+        const documents = item.documents ?? [];
+        const images = item.images ?? [];
+        const content = appendAttachmentNotes(item.content, documents);
+        const msg = { role: 'user' as const, content, ...(images.length ? { images } : {}) };
         store.messages.add(chatId, msg);
-        emit({ type: EVENT.USER, content });
-        return { wire: msg, message: msg };
+        emit({ type: EVENT.USER, content: item.content, docs: documents, images });
+        // Images make the wire shape multimodal, so build it through toWire.
+        return { wire: toWire(msg), message: msg };
       })),
       forceAnswer: () => tools_.loopDetected(),
       forceAnswerReason: () => tools_.loopReason(),

@@ -1006,6 +1006,7 @@ button.attachment-remove:active:not(:disabled) { transform: none; }
 }
 .queued-kind { flex: 0 0 auto; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; font-size: .7rem; }
 .queued-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.queued-files { flex: 0 0 auto; display: inline-flex; align-items: center; gap: .15rem; color: var(--muted); }
 .queued-drop {
   flex: 0 0 auto; min-width: var(--tap); min-height: 0; padding: 0 .4rem;
   background: none; border: 0; color: var(--muted); font-size: 1rem; cursor: pointer;

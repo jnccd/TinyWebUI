@@ -70,7 +70,7 @@ It comes pre-loaded with two TinySuite MCP servers, so a new install can already
 - **Steer a turn while it runs.** Press Enter or click the **Steer** button to reach the model at the next safe point, or Alt+Enter to hold a follow-up.
 - **MCP over stdio, Streamable HTTP or SSE.** Calls that can change something wait for your approval.
 - **Lookups run together.** Searches, page reads and memory lookups the model asks for at once run side by side instead of one after another, after any approval they need. Writes and browser tools stay one at a time.
-- **Attachments.** Text and source files, PDFs, DOCX and images, phone photos included (HEIC too). An image goes to the model as the picture alone: turned the right way up, scaled to what a model reads, and stripped of its metadata (where it was taken, the camera, the times) before it leaves the browser, and again on the server.
+- **Attachments.** Text and source files, PDFs, DOCX and images, phone photos included (HEIC too). An image goes to the model as the picture alone: turned the right way up, scaled to what a model reads, and stripped of its metadata (where it was taken, the camera, the times) before it leaves the browser, and again on the server. A file attached to a steering or follow-up message travels with that message.
 - **Hybrid local search** (BM25 plus a small on-device embedding model) over documents and past chats.
 - **Long chats that stay affordable.** Cache-friendly prefixes, summarising old turns when the model's window fills, and per-round token statistics.
 - **Automations.** Cron-scheduled prompts that run in a chat of your choice.

@@ -192,6 +192,8 @@ CREATE TABLE IF NOT EXISTS queued_messages (
   chat_id    TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
   kind       TEXT NOT NULL CHECK (kind IN ('steer', 'followup')),
   content    TEXT NOT NULL,
+  documents_json TEXT,
+  images_json    TEXT,
   created_at INTEGER NOT NULL
 );
 
@@ -396,7 +398,7 @@ const SUPERSEDE_CLEANUP = `
  * database. Stored in SQLite's user_version, so deployments can see where a
  * file stands and run migrations deliberately (`tinywebui migrate`).
  */
-export const SCHEMA_VERSION = 25;
+export const SCHEMA_VERSION = 26;
 
 /**
  * Adds a column if it isn't already there. `CREATE TABLE IF NOT EXISTS` is a
@@ -512,6 +514,9 @@ export function migrate(db: DatabaseSync, { fresh }: { fresh: boolean }): void {
   ensureColumn(db, 'chats', 'assistant_id', 'TEXT');
   // The tools this chat leaves out (ToolPrefs in shared/tool_prefs.ts); NULL: none.
   ensureColumn(db, 'chats', 'tool_prefs_json', 'TEXT');
+  // Files and images waiting in the composer's queue; NULL: none.
+  ensureColumn(db, 'queued_messages', 'documents_json', 'TEXT');
+  ensureColumn(db, 'queued_messages', 'images_json', 'TEXT');
   // Tiny, the built-in assistant: a shared row every install has, whose
   // empty fields fall back to the workspace's assistant* settings.
   db.prepare(`INSERT OR IGNORE INTO assistants (id, user_id, shared, builtin, def_json, created_at, updated_at)

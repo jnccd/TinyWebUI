@@ -93,6 +93,35 @@ export const useAttachments = defineStore('attachments', () => {
     const state = byChat.get(id);
     if (state) state.pending.value = [...entries, ...state.pending.value];
   }
+
+  /**
+   * Puts already-committed files back in the composer: a queued message that
+   * was not delivered, or one the person took back after a stop. Documents
+   * stay as references the server already has; images get their staged shape
+   * back so the next send can carry them again.
+   */
+  function restoreCommitted(id: string, docs: Doc[] = [], images: Img[] = []) {
+    const state = byChat.get(id) ?? active.value;
+    const entries: Staged[] = [];
+    for (const doc of docs) {
+      if (state.pending.value.some((entry) => entry.existing?.id === doc.id)) continue;
+      entries.push({ key: newId(), existing: doc });
+    }
+    for (const img of images) {
+      const data = img.data ?? img.dataBase64;
+      if (!data) continue;
+      const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+      const name = img.filename ?? 'image';
+      entries.push({
+        key: newId(),
+        file: new File([bytes], name, { type: img.mime }),
+        isImage: true,
+        normalized: { mime: img.mime, data },
+        ready: Promise.resolve()
+      });
+    }
+    if (entries.length) state.pending.value = [...entries, ...state.pending.value];
+  }
   const editing = ref<Staged[]>([]);
   const lane = (l: Lane) => (l === 'edit' ? editing : active.value.pending);
   /** Every document ever attached to the open chat, for the artifacts rail. */
@@ -230,5 +259,5 @@ export const useAttachments = defineStore('attachments', () => {
     return { docs, images, failed };
   }
 
-  return { pending, identify, restore, editing, chatDocuments, chatImages, reset, setChatFiles, remove, clearEdit, stage, pastedFile, stageExisting, invalid, commit };
+  return { pending, identify, restore, restoreCommitted, editing, chatDocuments, chatImages, reset, setChatFiles, remove, clearEdit, stage, pastedFile, stageExisting, invalid, commit };
 });

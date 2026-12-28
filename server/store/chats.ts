@@ -2,7 +2,8 @@ import { ALL_USERS, scope, ownerOf, type Scope } from './scope.ts';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { CORPUS, type EmbeddingStore } from './embeddings.ts';
-import type { MessageRow, MessageStore, RestoredMessage } from './messages.ts';
+import type { MessageRow, MessageStore, MessageImage, RestoredMessage } from './messages.ts';
+import type { ChatDocument } from '../../shared/api.ts';
 import { AUTOMATION_SOURCE, type AutomationStore } from './automations.ts';
 import type { OutputRecord, OutputStore } from './outputs.ts';
 import { parseOutputNotes, renameOutputNotes } from '../../shared/output_note.ts';
@@ -12,6 +13,22 @@ import { parseColumn } from './wire.ts';
 import { hasToolPrefs, noToolPrefs, readToolPrefs, type ToolPrefs } from '../../shared/tool_prefs.ts';
 
 const prefsColumn = (prefs: ToolPrefs | null | undefined) => (hasToolPrefs(prefs) ? JSON.stringify(prefs) : null);
+
+/** Queued attachments are JSON columns written by us; reject a damaged or hand-edited value field by field. */
+function queuedDocuments(text: string | null): ChatDocument[] {
+  return (parseColumn(text, 'array') ?? []).flatMap((raw) => {
+    const d = raw as { id?: unknown; filename?: unknown; char_len?: unknown };
+    return typeof d?.id === 'string' && typeof d.filename === 'string' && typeof d.char_len === 'number'
+      ? [{ id: d.id, filename: d.filename, char_len: d.char_len }] : [];
+  });
+}
+function queuedImages(text: string | null): MessageImage[] {
+  return (parseColumn(text, 'array') ?? []).flatMap((raw) => {
+    const img = raw as { mime?: unknown; data?: unknown; filename?: unknown };
+    if (typeof img?.mime !== 'string' || typeof img.data !== 'string') return [];
+    return [{ mime: img.mime, data: img.data, ...(typeof img.filename === 'string' ? { filename: img.filename } : {}) }];
+  });
+}
 
 export interface ChatRow {
   id: string;
@@ -83,7 +100,13 @@ export interface RestoredChat {
 }
 
 export type QueueKind = 'steer' | 'followup';
-export interface QueuedItem { id: string; kind: QueueKind; content: string }
+export interface QueuedItem {
+  id: string;
+  kind: QueueKind;
+  content: string;
+  documents: ChatDocument[];
+  images: MessageImage[];
+}
 
 export type QuestionStatus = 'pending' | 'answered' | 'timeout' | 'skipped' | 'cancelled' | 'expired';
 export interface Question {
@@ -523,17 +546,25 @@ export class ChatStore {
    * Queues input for a running turn. Returns false when that id is already
    * queued (a retry), true when it was added.
    */
-  addQueued(chatId: string, { id, kind, content }: { id: unknown; kind: QueueKind; content: unknown }): boolean {
+  addQueued(chatId: string, { id, kind, content, documents = [], images = [] }:
+    { id: unknown; kind: QueueKind; content: unknown; documents?: ChatDocument[]; images?: MessageImage[] }): boolean {
     return this.db.prepare(
-      'INSERT OR IGNORE INTO queued_messages (id, chat_id, kind, content, created_at) VALUES (?, ?, ?, ?, ?)'
-    ).run(String(id), chatId, kind, String(content), Date.now()).changes > 0;
+      `INSERT OR IGNORE INTO queued_messages
+         (id, chat_id, kind, content, documents_json, images_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(String(id), chatId, kind, String(content), documents.length ? JSON.stringify(documents) : null,
+      images.length ? JSON.stringify(images) : null, Date.now()).changes > 0;
   }
 
   /** A chat's queue, oldest first. */
   listQueued(chatId: string): (QueuedItem & { created_at: number })[] {
-    return this.db.prepare(
-      'SELECT id, kind, content, created_at FROM queued_messages WHERE chat_id = ? ORDER BY pos'
-    ).all(chatId) as unknown as (QueuedItem & { created_at: number })[];
+    const rows = this.db.prepare(
+      'SELECT id, kind, content, documents_json, images_json, created_at FROM queued_messages WHERE chat_id = ? ORDER BY pos'
+    ).all(chatId) as unknown as { id: string; kind: QueueKind; content: string; documents_json: string | null; images_json: string | null; created_at: number }[];
+    return rows.map((r) => ({
+      id: r.id, kind: r.kind, content: r.content,
+      documents: queuedDocuments(r.documents_json), images: queuedImages(r.images_json),
+      created_at: r.created_at
+    }));
   }
 
   /**
@@ -542,11 +573,16 @@ export class ChatStore {
    */
   takeQueued(chatId: string, { kind = null, first = false }: { kind?: QueueKind | null; first?: boolean } = {}): QueuedItem[] {
     const rows = this.db.prepare(
-      `SELECT pos, id, kind, content FROM queued_messages WHERE chat_id = ?${kind ? ' AND kind = ?' : ''} ORDER BY pos${first ? ' LIMIT 1' : ''}`
-    ).all(...(kind ? [chatId, kind] : [chatId])) as unknown as (QueuedItem & { pos: number })[];
+      `SELECT pos, id, kind, content, documents_json, images_json FROM queued_messages WHERE chat_id = ?${kind ? ' AND kind = ?' : ''} ORDER BY pos${first ? ' LIMIT 1' : ''}`
+    ).all(...(kind ? [chatId, kind] : [chatId])) as unknown as {
+      pos: number; id: string; kind: QueueKind; content: string; documents_json: string | null; images_json: string | null;
+    }[];
     const drop = this.db.prepare('DELETE FROM queued_messages WHERE pos = ?');
     for (const r of rows) drop.run(r.pos);
-    return rows.map(({ id, kind: k, content }) => ({ id, kind: k, content }));
+    return rows.map((r) => ({
+      id: r.id, kind: r.kind, content: r.content,
+      documents: queuedDocuments(r.documents_json), images: queuedImages(r.images_json)
+    }));
   }
 
   /** Withdraws one queued item before it is delivered. */

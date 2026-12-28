@@ -33,6 +33,19 @@ function refusedFeature(auth: Auth, { images, documentIds }: { images?: unknown;
   return null;
 }
 
+/** Validates and normalises the image attachments a message carries. */
+async function prepareImages(images: unknown): Promise<{ images: { mime: string; data: string; filename?: string }[] } | { error: string }> {
+  const out: { mime: string; data: string; filename?: string }[] = [];
+  for (const img of Array.isArray(images) ? images.slice(0, MAX_IMAGES) : []) {
+    // The name is kept only so the Files page can label the image.
+    const filename = typeof img?.filename === 'string' && img.filename ? img.filename.slice(0, 200) : null;
+    const normalized = await normalizeUpload(img?.mime, img?.dataBase64);
+    if (normalized.error !== undefined) return { error: `${filename ?? 'an image'} ${normalized.error}` };
+    out.push({ mime: normalized.mime, data: normalized.data, ...(filename ? { filename } : {}) });
+  }
+  return { images: out };
+}
+
 export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs, saveConfig, store, toolsFor }: Pick<RouteDeps, 'config' | 'instructionsFor' | 'modelFor' | 'retrieval' | 'runs' | 'saveConfig' | 'store' | 'toolsFor'>): Route[] {
   const noChat = (res: ServerResponse) => json(res, 404, { error: 'no such chat' });
   const BUSY = 'that chat is still working; stop it first';
@@ -376,8 +389,12 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
     // Input sent while a turn is running. Refused when nothing interactive
     // is running (send it normally) and while an automation holds the chat.
     { method: 'POST', path: /^\/api\/chats\/([\w.-]+)\/queue$/, feature: F, handle: async ({ req, res, auth, params: [chatId] }) => {
-      if (!store.chats.get(chatId, auth.userId)) return noChat(res);
-      const { id, kind, message } = await readJson(req, TURN_LIMIT);
+      const found = store.chats.get(chatId, auth.userId);
+      if (!found) return noChat(res);
+      const body = await readJson(req, TURN_LIMIT);
+      const { id, kind, message, documentIds, images } = body;
+      const refused = refusedFeature(auth, body);
+      if (refused) return json(res, 403, { error: 'feature_disabled', feature: refused });
       const text = String(message ?? '').trim();
       if (!text) return json(res, 400, { error: 'message is required' });
       if (!oneOf(kind, ['steer', 'followup'] as const)) return json(res, 400, { error: 'kind must be steer or followup' });
@@ -385,7 +402,20 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
       const run = runs.get(chatId);
       if (!run || run.done) return json(res, 409, { error: 'nothing is running; send it as a message' });
       if (run.unattended) return json(res, 409, { error: 'an automation is running in this chat; wait for it to finish' });
-      store.chats.addQueued(chatId, { id, kind, content: text });
+      const model = modelFor(auth.user?.id, auth.role, found);
+      if (Array.isArray(images) && images.length && !takesImages(findEntry(config(), model))) {
+        return json(res, 400, { error: NO_IMAGES });
+      }
+      const prepared = await prepareImages(images);
+      if ('error' in prepared) return json(res, 400, { error: prepared.error });
+      const documents = [];
+      for (const docId of Array.isArray(documentIds) ? documentIds : []) {
+        if (typeof docId !== 'string') continue;
+        const doc = store.documents.get(docId, auth.userId);
+        if (!doc || doc.chat_id !== chatId) continue;
+        documents.push({ id: doc.id, filename: doc.filename, char_len: doc.char_len });
+      }
+      store.chats.addQueued(chatId, { id, kind, content: text, documents, images: prepared.images });
       runs.announceQueue(chatId);
       return json(res, 200, { ok: true, items: store.chats.listQueued(chatId) } satisfies ChatQueueReply);
     } },
@@ -432,14 +462,9 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
       // them already; this is a cheap passthrough then, and the check for
       // callers that skipped it. Checked before anything is stored, so an image
       // that cannot go refuses the turn, with why, instead of vanishing from it.
-      const imgs = [];
-      for (const img of Array.isArray(images) ? images.slice(0, MAX_IMAGES) : []) {
-        // The name is kept only so the Files page can label the image.
-        const filename = typeof img?.filename === 'string' && img.filename ? img.filename.slice(0, 200) : null;
-        const normalized = await normalizeUpload(img?.mime, img?.dataBase64);
-        if (normalized.error !== undefined) return json(res, 400, { error: `${filename ?? 'an image'} ${normalized.error}` });
-        imgs.push({ mime: normalized.mime, data: normalized.data, ...(filename ? { filename } : {}) });
-      }
+      const prepared = await prepareImages(images);
+      if ('error' in prepared) return json(res, 400, { error: prepared.error });
+      const imgs = prepared.images;
 
       // Someone else's id is "no such chat", never a primary-key clash.
       if (chatId && !owned && store.chats.byId(chatId)) return noChat(res);

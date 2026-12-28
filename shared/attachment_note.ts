@@ -9,6 +9,11 @@ export function attachmentNote(doc: { id: string, filename: string, char_len: nu
   return `\n\n[Attached document: "${doc.filename}" (id: ${doc.id}, ${doc.char_len.toLocaleString('en-US')} chars). Use read_document to search or read it.]`;
 }
 
+/** The user's text with each document's inline note appended, in attachment order. */
+export function appendAttachmentNotes(content: string, documents: { id: string, filename: string, char_len: number }[]): string {
+  return documents.reduce((text, doc) => text + attachmentNote(doc), content);
+}
+
 // Only notes at the very end count: the server appends them after the user's
 // text, so one the user typed mid-message is left alone.
 const NOTES_AT_END = /(?:\n\n\[Attached document: ".*?" \(id: ([\w.-]+), [\d,]+ chars\)\. Use read_document to search or read it\.\])+$/;

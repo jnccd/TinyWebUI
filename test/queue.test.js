@@ -92,6 +92,52 @@ test('a steering message lands after the running tool batch, before the next mod
   assert.deepEqual(chat.queued, []);
 });
 
+test('a steering message carries its document into the running turn', async () => {
+  const id = `chat${++n}`;
+  const upload = await api(`/api/chats/${id}/documents`, {
+    method: 'POST',
+    body: { filename: 'notes.txt', mime: 'text/plain', dataBase64: Buffer.from('the secret word is heron').toString('base64') }
+  });
+  assert.equal(upload.status, 200);
+  script = [{ call: true }, { text: 'answer' }];
+  seen = [];
+  const res = await fetch(`${base}/api/chat`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chatId: id, message: 'go' })
+  });
+  res.body.cancel();
+  await wait(50);
+  const queued = await api(`/api/chats/${id}/queue`, {
+    method: 'POST', body: { id: 'doc-q', kind: 'steer', message: 'use the document', documentIds: [upload.data.document.id] }
+  });
+  assert.equal(queued.status, 200);
+  assert.equal(queued.data.items[0].documents[0].id, upload.data.document.id);
+  const chat = await idle(id);
+  const stored = chat.messages.find((m) => m.content?.includes('use the document'));
+  assert.match(stored.content, /\[Attached document: "notes\.txt"/);
+  assert.match(stored.content, /read_document/);
+  const sent = seen[1].messages.at(-1).content;
+  assert.match(String(sent), /\[Attached document: "notes\.txt"/);
+});
+
+test('a queued follow-up carries its image into its own turn', async () => {
+  // The smallest PNG there is: one transparent pixel.
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+  const id = await begin('first', [{ text: 'one' }, { text: 'two' }]);
+  await wait(50);
+  const queued = await api(`/api/chats/${id}/queue`, {
+    method: 'POST', body: { id: 'img-q', kind: 'followup', message: 'look', images: [{ filename: 'dot.png', mime: 'image/png', dataBase64: png }] }
+  });
+  assert.equal(queued.status, 200);
+  assert.equal(queued.data.items[0].images[0].mime, 'image/png');
+  const chat = await idle(id);
+  const stored = chat.messages.find((m) => m.content === 'look');
+  assert.equal(stored.images.length, 1);
+  const sent = seen[1].messages.at(-1).content;
+  assert.ok(Array.isArray(sent), 'images make the user message multimodal');
+  assert.ok(sent.some((part) => part.type === 'image_url' && part.image_url.url.startsWith('data:image/png;base64,')));
+  assert.ok(sent.some((part) => part.type === 'text' && part.text === 'look'));
+});
+
 test('a follow-up waits for the answer, then starts its own turn', async () => {
   const id = await begin('first', [{ text: 'one' }, { text: 'two' }]);
   await wait(100);
@@ -191,6 +237,26 @@ test('an automation run is stored with its origin, and the model still gets the 
   const sent = seen[0].messages.filter((m) => m.role === 'user').at(-1);
   assert.match(sent.content, /summarise the inbox/);
   assert.ok(!('origin' in sent), 'origin never reaches the model');
+});
+
+test('a database from before queued attachments migrates and keeps its queue', async () => {
+  const { Store, SCHEMA_VERSION } = await import('../server/store/index.ts');
+  const path = join(dir, 'migrate-queue.db');
+  const first = new Store(path);
+  const chat = first.chats.create({ title: 'old' });
+  first.chats.addQueued(chat.id, { id: 'old-q', kind: 'steer', content: 'before attachments' });
+  first.db.exec('ALTER TABLE queued_messages DROP COLUMN documents_json; ALTER TABLE queued_messages DROP COLUMN images_json; PRAGMA user_version = 25;');
+  first.close();
+  const second = new Store(path);
+  try {
+    assert.ok(SCHEMA_VERSION > 25);
+    const [queued] = second.chats.listQueued(chat.id);
+    assert.equal(queued.content, 'before attachments');
+    assert.deepEqual(queued.documents, []);
+    assert.deepEqual(queued.images, []);
+  } finally {
+    second.close();
+  }
 });
 
 test('an automation run leaves its chat unread until its owner marks it read', async () => {

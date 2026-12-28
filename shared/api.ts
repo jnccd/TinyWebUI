@@ -758,7 +758,14 @@ export interface ImportReply {
 
 export interface ChatDocument { id: string; filename: string; char_len: number }
 export interface ChatImage { filename?: string; mime: string; data?: string; dataBase64?: string; messageId?: number; index?: number }
-export interface ChatQueueItem { id: string; kind: string; content: string }
+export interface ChatQueueItem {
+  id: string;
+  kind: string;
+  content: string;
+  /** Files and images that ride with the queued text when it is delivered. */
+  documents: ChatDocument[];
+  images: ChatImage[];
+}
 export interface ChatTask { id?: string; title: string; status: string }
 export interface ChatOrigin { type: string; name?: string; trigger?: string; cron?: string; timezone?: string; prompt?: string }
 export interface StoredChatMessage {

@@ -16,7 +16,7 @@ import { events } from '../core/sse.ts';
 import { newId } from '../core/id.ts';
 import {
   createModel, applyEvent, replay, finishTurn, beginTurn, addUser, UPLOADING, addError as modelError, adoptSeqs, retryPayload,
-  type Model, type StreamEvent, type StoredMessage, type Img, type QueueItem, type UserItem, type Turn
+  type Model, type StreamEvent, type StoredMessage, type Doc, type Img, type QueueItem, type UserItem, type Turn
 } from '../model/turn_model.ts';
 import { ASSISTANT_KIND, type ReplyRef } from '../../../shared/assistant.ts';
 import { EVENT } from '../../../shared/events.ts';
@@ -185,6 +185,8 @@ export const useChat = defineStore('chat', () => {
 
   /** Cancels whatever stream read the view on screen owns. */
   const uploading = ref(false);
+  /** Files are being committed for a message queued on the running turn. */
+  const queueing = ref(false);
   function leaveView() {
     uploading.value = false;
     viewCtrl?.abort();
@@ -402,6 +404,7 @@ export const useChat = defineStore('chat', () => {
 
   async function send() {
     if (busy.value) {
+      if (queueing.value) return;
       if (uploading.value) return stop();
       if (draft.value.trim()) return queueInput('steer');
       return stop();
@@ -542,12 +545,50 @@ export const useChat = defineStore('chat', () => {
 
   /** Sends what is typed into the running turn instead of starting a new one. */
   async function queueInput(kind: 'steer' | 'followup') {
+    const attachments = useAttachments();
     const text = draft.value.trim();
     if (!text || !chatId.value) return;
-    draft.value = '';
-    // false: the turn finished in the meantime, so this is just the next message.
     const origin = model.value;
     const id = chatId.value;
+
+    if (attachments.pending.length) {
+      if (queueing.value) return;
+      queueing.value = true;
+      try {
+        const staged = [...attachments.pending];
+        const invalid = await attachments.invalid();
+        if (model.value !== origin || chatId.value !== id || draft.value.trim() !== text
+          || staged.length !== attachments.pending.length
+          || staged.some((entry, index) => entry !== attachments.pending[index])) return;
+        if (invalid.length) {
+          addError(`remove ${invalid.map((a) => `"${stagedName(a)}"`).join(', ')} before sending`);
+          return;
+        }
+        draft.value = '';
+        // Queued input is still a message: its files are uploaded now, and the
+        // queue row carries them until the run (or the next one) delivers it.
+        const { docs, images, failed } = await attachments.commit(id, (message) => modelError(origin, message), 'compose');
+        if (failed.length) {
+          if (model.value === origin && chatId.value === id && !draft.value.trim()) draft.value = text;
+          return;
+        }
+        const queued = await enqueue(kind, text, docs, images, origin);
+        if (queued === true) return;
+        // The run ended, or the server refused it: take the message and its
+        // files back instead of losing them.
+        if (model.value === origin && chatId.value === id) {
+          if (!draft.value.trim()) draft.value = text;
+          attachments.restoreCommitted(id, docs, images);
+          if (queued === false && !busy.value) await send();
+        }
+      } finally {
+        queueing.value = false;
+      }
+      return;
+    }
+
+    draft.value = '';
+    // false: the turn finished in the meantime, so this is just the next message.
     const run = viewCtrl;
     const queued = await enqueue(kind, text);
     if (queued === true) return;
@@ -566,17 +607,21 @@ export const useChat = defineStore('chat', () => {
    * and lines sent quickly in parallel can arrive in any order.
    */
   let enqueuing: Promise<unknown> = Promise.resolve();
-  function enqueue(kind: string, text: string): Promise<boolean | null> {
-    const m = model.value;
-    const done = enqueuing.then(() => postQueued(m, kind, text));
+  function enqueue(kind: string, text: string, documents: Doc[] = [], images: Img[] = [], target?: Model): Promise<boolean | null> {
+    const m = target ?? model.value;
+    const done = enqueuing.then(() => postQueued(m, kind, text, documents, images));
     enqueuing = done.catch(() => {});
     return done;
   }
-  async function postQueued(m: Model, kind: string, text: string): Promise<boolean | null> {
+  async function postQueued(m: Model, kind: string, text: string, documents: Doc[] = [], images: Img[] = []): Promise<boolean | null> {
     try {
       // It may become a turn of its own, so it waits for the Tools menu as a message does.
       if (m.chat.id) await useChatTools().forSend(m.chat.id);
-      const out = await api.post<ChatQueueReply>(`/api/chats/${m.chat.id}/queue`, { id: newId(), kind, message: text });
+      const out = await api.post<ChatQueueReply>(`/api/chats/${m.chat.id}/queue`, {
+        id: newId(), kind, message: text,
+        ...(documents.length ? { documentIds: documents.map((d) => d.id) } : {}),
+        ...(images.length ? { images } : {})
+      });
       m.queue = out.items;
     } catch (err) {
       if (err.status === 409) return false;
@@ -603,6 +648,8 @@ export const useChat = defineStore('chat', () => {
     const items = m.queue;
     if (!items.length || !m.chat.id) return;
     draft.value = [...items.map((i) => i.content), draft.value].filter(Boolean).join('\n\n');
+    useAttachments().restoreCommitted(m.chat.id,
+      items.flatMap((i) => i.documents ?? []), items.flatMap((i) => i.images ?? []));
     m.queue = [];
     await Promise.all(items.map((i) => api.del<void>(`/api/chats/${m.chat.id}/queue/${encodeURIComponent(i.id)}`).catch(() => {})));
   }

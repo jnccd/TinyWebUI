@@ -1,4 +1,5 @@
 import { isNothingToday } from '../../shared/assistant.ts';
+import { appendAttachmentNotes } from '../../shared/attachment_note.ts';
 import { randomUUID } from 'node:crypto';
 import { ASSISTANT_KIND, REACT, TINY_ID, resolveAssistant, toolAllowed, approvalPolicy, type ResolvedAssistant } from '../assistant/assistant.ts';
 import { runChat } from './llm.ts';
@@ -13,7 +14,7 @@ import { ConnectionError } from '../harness/provider.ts';
 import { AUX_KIND, CORPUS, type Store } from '../store/index.ts';
 import { titleSource, writeTitle } from '../harness/title.ts';
 import { localInferenceEndpoint, reasoningControlSupported, skipReasoning as skipProviderReasoning } from '../harness/reasoning_control.ts';
-import type { ChatRow, QuestionStatus } from '../store/chats.ts';
+import type { ChatRow, QueuedItem, QuestionStatus } from '../store/chats.ts';
 import type { UserRole } from '../store/users.ts';
 import type { Config } from '../config/config.ts';
 import type { McpHub } from '../mcp.ts';
@@ -71,7 +72,7 @@ export interface RunOptions {
   historyFromSeq?: number | null;
   unattended?: boolean;
   model?: string | null;
-  lead?: string | null;
+  lead?: QueuedItem | null;
   instructions?: string | null;
   /** The role of the person the turn is for: its settings apply over the global and per-model ones. */
   role?: UserRole | null;
@@ -334,8 +335,12 @@ export function createRuns(app: RunsApp) {
     // a change to the assistant.
     if (picked && !persona?.model) store.chats.setModel(chat.id, picked);
     if (lead != null) {
-      store.messages.add(chat.id, { role: 'user', content: lead });
-      emit({ type: EVENT.USER, content: lead });
+      const documents = lead.documents ?? [];
+      const images = lead.images ?? [];
+      store.messages.add(chat.id, {
+        role: 'user', content: appendAttachmentNotes(lead.content, documents), ...(images.length ? { images } : {})
+      });
+      emit({ type: EVENT.USER, content: lead.content, docs: documents, images });
     }
     emit({ type: EVENT.QUEUE, items: store.chats.listQueued(chat.id) });
 
@@ -344,7 +349,7 @@ export function createRuns(app: RunsApp) {
     const takeInput = unattended ? null : () => {
       const items = store.chats.takeQueued(chat.id, { kind: 'steer' });
       if (items.length) emit({ type: EVENT.QUEUE, items: store.chats.listQueued(chat.id) });
-      return items.map((i) => i.content);
+      return items;
     };
 
     /**
@@ -455,7 +460,7 @@ export function createRuns(app: RunsApp) {
             // The chat's model as it is now: one picked while this turn ran
             // (already checked by its route) is the one the follow-up was sent under.
             start({
-              chat, tools, model: store.chats.byId(chat.id)?.model ?? model, lead: next.content, instructions, thinking, role,
+              chat, tools, model: store.chats.byId(chat.id)?.model ?? model, lead: next, instructions, thinking, role,
               titleFrom: app.cfg.autoTitle === 'every' ? next.content : null
             });
           }
