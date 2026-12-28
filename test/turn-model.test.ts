@@ -299,15 +299,17 @@ test('a retry is cleared once the model request is reading or drafting', () => {
   assert.equal(m.cur?.phase, 'reading');
 });
 
-test('a provider slot wait reads Initializing, then waits for the connection', () => {
+test('a provider slot wait reads Initializing, then removes the wait line', () => {
   const m = createModel();
   beginTurn(m);
   applyEvent(m, { type: EVENT.NOTICE, waiting: true, text: 'Waiting for a free session on Strata.' });
   assert.equal(m.cur?.status, 'Initializing…');
-  assert.equal(m.cur?.notices.length, 1);
+  assert.equal(m.cur?.waiting, 'Waiting for a free session on Strata.');
+  assert.equal(m.cur?.notices.length, 0);
   applyEvent(m, { type: EVENT.NOTICE, waiting: false, text: '' });
   assert.equal(m.cur?.status, 'Waiting for connection…');
-  assert.equal(m.cur?.notices.length, 1, 'the release does not add an empty notice');
+  assert.equal(m.cur?.waiting, null);
+  assert.equal(m.cur?.notices.length, 0, 'the release does not leave a notice behind');
 });
 
 test('the status line names what a tool does when its name says so', () => {

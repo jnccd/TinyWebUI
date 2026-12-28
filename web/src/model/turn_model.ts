@@ -97,6 +97,8 @@ export type Turn = {
   /** Files the turn's tools made (create_file, generate_image), shown under the answer. */
   outputs: OutputRef[],
   notices: string[], errors: TurnError[],
+  /** Why the run is waiting on a busy provider slot; gone once it has one. */
+  waiting: string | null,
   /**
    * The request is being tried again: the newest such notice, standing in for
    * all of them (one line that counts up), until the model answers or the
@@ -217,7 +219,7 @@ function endPhase(turn: Turn) {
 function startTurn(m: Model, now: number): Turn {
   const turn: Turn = {
     kind: 'turn', id: nextId(m, 't'), status: 'Thinking…', phase: null, liveTps: null, activity: [], answer: '', answerAt: 0, replied: false, shot: null, answeredAt: null, pending: [], outputs: [],
-    notices: [], errors: [], retrying: null, usage: [], startedAt: m.replaying ? askedAt(m) : now, finishedAt: null, done: false
+    notices: [], errors: [], waiting: null, retrying: null, usage: [], startedAt: m.replaying ? askedAt(m) : now, finishedAt: null, done: false
   };
   m.items.push(turn);
   m.cur = turn;
@@ -265,6 +267,7 @@ export function finishTurn(m: Model, now = Date.now()) {
   turn.status = null;
   turn.phase = null;
   turn.liveTps = null;
+  turn.waiting = null;
   turn.retrying = null;
   turn.done = true;
   turn.pending = [];
@@ -519,7 +522,11 @@ const HANDLERS: Record<EventType, Handler> = {
     if (typeof ev.waiting === 'boolean') {
       endPhase(turn);
       turn.status = ev.waiting ? 'Initializing…' : PHASE_TEXT[GENERATION_PHASE.CONNECTING];
-      if (!String(ev.text ?? '').trim()) return;
+      // This line explains a temporary wait; the release clears it rather
+      // than leaving it in the turn's permanent notices.
+      const text = String(ev.text ?? '').trim();
+      turn.waiting = ev.waiting && text ? text : null;
+      return;
     }
     turn.notices.push(String(ev.text ?? ''));
   },

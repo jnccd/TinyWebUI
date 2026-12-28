@@ -131,6 +131,7 @@ function onKey(e: KeyboardEvent) {
       <QuestionCard v-else :pending="p" />
     </template>
     <div v-for="(n, i) in turn.notices" :key="`n${i}`" class="notice">{{ n }}</div>
+    <div v-if="turn.waiting" class="notice">{{ turn.waiting }}</div>
     <!-- Every retry is this one line, counting up; what each one hit is its tooltip. -->
     <div v-if="turn.retrying" class="notice retrying" :title="turn.retrying.text">
       Couldn't reach the model. Trying again ({{ turn.retrying.attempt }} of {{ turn.retrying.of }})…</div>
