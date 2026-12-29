@@ -1,5 +1,6 @@
 // Model discovery: read the window a local endpoint serves, not the model's
-// trained maximum, and fall back to llama.cpp's /props when /models is silent.
+// trained maximum, and fall back to llama.cpp's /props when the model listing
+// is silent. A bare connector URL follows the same /v1-first layout as chat.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -38,7 +39,56 @@ test('llama.cpp meta.n_ctx wins over its trained context_length, and output gets
   } finally { await mock.close(); }
 });
 
-test('when /models has no window, a single local model asks llama.cpp /props', async () => {
+test('a bare origin asks /v1/models first, like a chat request', async () => {
+  const seen = [];
+  const mock = await start((req, res) => {
+    seen.push(req.url);
+    res.setHeader('content-type', 'application/json');
+    if (req.url === '/v1/models') return res.end(JSON.stringify({ data: [{ id: 'served', context_length: 8192 }] }));
+    res.statusCode = 404;
+    res.end('{}');
+  });
+  try {
+    const out = await discoverModels(mock.url);
+    assert.equal(out.supported, true);
+    assert.deepEqual(out.models.map((m) => m.id), ['served']);
+    assert.deepEqual(seen, ['/v1/models'], 'the standard path answered, so no root fallback was needed');
+  } finally { await mock.close(); }
+});
+
+test('a bare origin whose server only serves root /models falls back to it', async () => {
+  const seen = [];
+  const mock = await start((req, res) => {
+    seen.push(req.url);
+    res.setHeader('content-type', 'application/json');
+    if (req.url === '/models') return res.end(JSON.stringify({ data: [{ id: 'legacy', context_length: 4096 }] }));
+    res.statusCode = 404;
+    res.end('{}');
+  });
+  try {
+    const out = await discoverModels(mock.url);
+    assert.equal(out.supported, true);
+    assert.deepEqual(out.models.map((m) => m.id), ['legacy']);
+    assert.deepEqual(seen.slice(0, 2), ['/v1/models', '/models']);
+  } finally { await mock.close(); }
+});
+
+test('a rejected key on /v1/models does not try the root path', async () => {
+  const seen = [];
+  const mock = await start((req, res) => {
+    seen.push(req.url);
+    res.statusCode = 401;
+    res.end('{}');
+  });
+  try {
+    const out = await discoverModels(mock.url, 'wrong');
+    assert.equal(out.supported, false);
+    assert.match(out.error, /rejected the key/);
+    assert.deepEqual(seen, ['/v1/models']);
+  } finally { await mock.close(); }
+});
+
+test('when /v1/models has no window, a single local model asks llama.cpp /props', async () => {
   const seen = [];
   const mock = await start((req, res) => {
     seen.push(req.url);

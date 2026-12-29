@@ -1,6 +1,6 @@
 // A connector URL with only an origin must work across chat layout changes:
 // llama.cpp serves the root chat path, Strata only the /v1 one, and discovery
-// works on either server because /models is served at both paths.
+// follows the same layout rules (/v1/models first, then the root listing).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';

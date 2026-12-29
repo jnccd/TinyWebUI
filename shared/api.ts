@@ -170,7 +170,7 @@ export interface DiscoverReply {
 /** A configured model endpoint's last heartbeat, which uses only its free model listing. */
 export interface ProviderHealth {
   state: 'checking' | 'online' | 'offline';
-  /** Whether /models could be read; false when the endpoint is up but does not list models. */
+  /** Whether a model listing could be read; false when the endpoint is up but does not list models. */
   discoverable?: boolean;
   /** Why it is offline, or what an online endpoint did not answer. */
   error?: string;

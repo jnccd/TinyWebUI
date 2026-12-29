@@ -8,6 +8,7 @@ import { PRESETS, resolveModel, findOnnxFile, sha256File, resolveRetrieval, defa
 import { createConfigSource, DEFAULTS, WRITABLE, configProblems, type Config, type ConfigOptions, type ConfigSource, type McpServers } from './config/config.ts';
 import { declaredProblems, themeFileProblems, DECLARED_ID } from './config/declared.ts';
 import { REASONING_REPLAY, LEGACY_TAGS, THINKING_CHOICES, THINKING_SEND } from './config/models.ts';
+import { probeModelList } from './config/discovery.ts';
 import { AUTH_MODES, AUTO_TITLE_MODES, CACHE_MODES, CACHE_TTLS, THINKING_LEVELS, THINKING_WORD, TOOL_APPROVALS, hasAccounts } from '../shared/settings.ts';
 import {
   validateConfig, fingerprint, featuresFor, modelsFor, resolveAccess, keyClass, passwordProblem,
@@ -497,14 +498,12 @@ const commands: Record<string, Command> = {
       if (!endpoints.length) await check('model endpoint', () => { throw new Error('none: add a connector and its models in Settings'); });
       for (const ep of endpoints) {
         await check(ep.name, async () => {
-          const r = await fetch(`${ep.baseUrl}/models`, {
-            headers: ep.apiKey ? { authorization: `Bearer ${ep.apiKey}` } : {},
-            signal: AbortSignal.timeout(8000)
-          });
-          // Some OpenAI-compatible servers have no /models; reachable is what counts.
-          if (r.status >= 500) throw new Error(`${r.status} from ${ep.baseUrl}/models`);
-          if (r.status === 401 || r.status === 403) throw new Error(`${r.status} from ${ep.baseUrl}: check apiKey`);
-          return `${ep.baseUrl} answered ${r.status}`;
+          const listing = await probeModelList(ep.baseUrl, ep.apiKey, { timeoutMs: 8000 });
+          // Some OpenAI-compatible servers have no model listing; reachable is what counts.
+          if (!listing.reachable) throw new Error(listing.error || `${ep.baseUrl} could not be reached`);
+          if (listing.status !== undefined && listing.status >= 500) throw new Error(`${listing.status} from ${ep.baseUrl}`);
+          if (listing.status === 401 || listing.status === 403) throw new Error(`${listing.status} from ${ep.baseUrl}: check apiKey`);
+          return `${ep.baseUrl} answered ${listing.status ?? 'no response'}`;
         });
       }
       await check('retrieval', async () => {

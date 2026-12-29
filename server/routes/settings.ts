@@ -1,6 +1,6 @@
 import { json, readJson, oneOf } from '../http.ts';
 import { isClosed, enabledEntries, publicEntry, findConnector } from '../config/models.ts';
-import { discoverModels } from '../config/discovery.ts';
+import { discoverModels, probeModelList } from '../config/discovery.ts';
 import { modelsFor, SECRET_PATCH_KEYS } from '../access/policy.ts';
 import { audit } from '../audit.ts';
 import { setOverride } from '../config/approval.ts';
@@ -29,21 +29,15 @@ export function settingsRoutes({ config, configFor, hub, providerHealth, saveCon
     const key = `${cfg.baseUrl}|${Boolean(cfg.apiKey)}`;
     if (modelCache?.key === key && Date.now() - modelCache.at < 5 * 60_000) return modelCache.value;
     let value: ModelList;
-    try {
-      const r = await fetch(`${cfg.baseUrl}/models`, {
-        headers: cfg.apiKey ? { authorization: `Bearer ${cfg.apiKey}` } : {},
-        signal: AbortSignal.timeout(8000)
-      });
-      if (!r.ok) throw new Error(`${r.status} from ${cfg.baseUrl}/models`);
-      const body: any = await r.json();
-      const rows = Array.isArray(body?.data) ? body.data : Array.isArray(body?.models) ? body.models : [];
-      const models = rows
+    const listing = await probeModelList(cfg.baseUrl, cfg.apiKey, { timeoutMs: 8000 });
+    if (!listing.listed) {
+      value = { supported: false, models: [], ...(listing.error ? { error: listing.error } : {}) };
+    } else {
+      const models = listing.rows
         .map((m: any): ProviderModel => ({ id: m.id || m.name, name: m.name && m.name !== m.id ? m.name : null }))
         .filter((m: ProviderModel) => typeof m.id === 'string' && m.id)
         .sort((a: ProviderModel, b: ProviderModel) => a.id.localeCompare(b.id));
       value = { supported: models.length > 0, models };
-    } catch (err) {
-      value = { supported: false, models: [], error: err.message };
     }
     modelCache = { key, at: Date.now(), value };
     return value;
@@ -68,8 +62,8 @@ export function settingsRoutes({ config, configFor, hub, providerHealth, saveCon
     } },
 
     // The provider's own model list, for the composer's model picker. Not
-    // every OpenAI-compatible endpoint serves /models, so a failure is an
-    // answer too: the picker falls back to typing an id.
+    // every OpenAI-compatible endpoint serves a model listing, so a failure is
+    // an answer too: the picker falls back to typing an id.
     { method: 'GET', path: /^\/api\/models$/, feature: FEATURE.MODEL_PICKER, handle: async ({ res, auth }) => {
       const cfg = config();
       const allowed = modelsFor(cfg, auth.role);
@@ -98,23 +92,19 @@ export function settingsRoutes({ config, configFor, hub, providerHealth, saveCon
       const baseUrl = String(text(body.baseUrl) || stored?.baseUrl || '').replace(/\/+$/, '');
       const apiKey = text(body.apiKey) || stored?.apiKey || '';
       if (!/^https?:\/\//.test(baseUrl)) return json(res, 400, { error: 'baseUrl must be an http(s) URL' });
-      try {
-        const r = await fetch(`${baseUrl}/models`, {
-          headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {},
-          signal: AbortSignal.timeout(8000)
-        });
-        if (r.status === 401 || r.status === 403) return json(res, 200, { ok: false, error: `${r.status}: the endpoint rejected the key` } satisfies ConnectorTestReply);
-        // Not every OpenAI-compatible server lists models; reachable is the point.
-        const list: any = r.ok ? await r.json().catch(() => null) : null;
-        const rows = Array.isArray(list?.data) ? list.data : Array.isArray(list?.models) ? list.models : null;
-        return json(res, 200, { ok: r.status < 500, status: r.status, models: rows ? rows.length : null } satisfies ConnectorTestReply);
-      } catch (err) {
-        return json(res, 200, { ok: false, error: err.message } satisfies ConnectorTestReply);
-      }
+      const listing = await probeModelList(baseUrl, apiKey, { timeoutMs: 8000 });
+      if (!listing.reachable) return json(res, 200, { ok: false, error: listing.error } satisfies ConnectorTestReply);
+      if (listing.status === 401 || listing.status === 403) return json(res, 200, { ok: false, error: listing.error } satisfies ConnectorTestReply);
+      // Not every OpenAI-compatible server lists models; reachable is the point.
+      return json(res, 200, {
+        ok: (listing.status ?? 0) < 500,
+        status: listing.status,
+        models: listing.listed ? listing.rows.length : null
+      } satisfies ConnectorTestReply);
     } },
 
     // The background heartbeat's last state for each configured endpoint. It
-    // is only the free /models check, never a completion.
+    // is only the free model-listing check, never a completion.
     { method: 'GET', path: /^\/api\/connectors\/health$/, feature: FEATURE.SETTINGS, handle: ({ res }) => json(res, 200, providerHealth()) },
 
     // Models hosted by an endpoint, with the context windows they report. The

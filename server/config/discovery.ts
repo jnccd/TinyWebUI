@@ -1,8 +1,8 @@
 /**
  * Model discovery for OpenAI-compatible endpoints.
  *
- * A chat endpoint's /models answer usually gives ids only. Local runtimes also
- * publish what the model can hold: llama.cpp's /v1/models puts the served
+ * A chat endpoint's model-listing answer usually gives ids only. Local runtimes
+ * also publish what the model can hold: llama.cpp's /v1/models puts the served
  * window in `meta.n_ctx` (its `context_length` is the trained maximum), Strata
  * puts it in `context_length` and `meta.n_ctx`, and some servers use OpenAI's
  * newer `max_model_len` / `limit.context` spellings. When the list says nothing
@@ -112,6 +112,78 @@ async function fetchJson(url: string, apiKey: string, fetchImpl: typeof fetch, t
   return { ok: res.ok, status: res.status, body };
 }
 
+/** The model-listing URLs to try, following the same layout rules as chat requests. */
+export function modelListUrls(baseUrl: string): string[] {
+  try {
+    const { base, path } = endpointParts(baseUrl);
+    if (!path) return [`${base.origin}/v1/models`, `${base.origin}/models`];
+    if (/\/v1$/i.test(path)) return [`${base.origin}${path}/models`];
+    return [`${base.origin}${path}/models`, `${base.origin}${path}/v1/models`];
+  } catch {
+    return [];
+  }
+}
+
+export interface ModelListProbe {
+  /** True when the endpoint returned an OpenAI-style model list. */
+  listed: boolean;
+  /** True when at least one HTTP response came back. */
+  reachable: boolean;
+  /** The URL that listed the models, or the last one tried. */
+  url?: string;
+  /** The HTTP status of the listing, or of the last answer. */
+  status?: number;
+  rows: any[];
+  /** Why no list was returned. */
+  error?: string;
+}
+
+/**
+ * Find an endpoint's model listing. A bare origin tries the standard /v1 path
+ * first and the root path after it, matching how chat requests choose a path:
+ * modern OpenAI-compatible servers often expose only /v1, while older local
+ * runtimes may serve /models at the root.
+ */
+export async function probeModelList(baseUrl: string, apiKey = '', { fetch: fetchImpl = fetch, timeoutMs = MODEL_TIMEOUT_MS }: DiscoverOptions = {}): Promise<ModelListProbe> {
+  const urls = modelListUrls(baseUrl);
+  if (!urls.length) return { listed: false, reachable: false, rows: [], error: 'baseUrl must be an http(s) URL' };
+
+  let last: { url: string; status: number } | null = null;
+  for (const url of urls) {
+    let got;
+    try {
+      got = await fetchJson(url, apiKey, fetchImpl, timeoutMs);
+    } catch (err) {
+      return { listed: false, reachable: false, url, rows: [], error: (err as Error).message };
+    }
+    const rows = got.ok
+      ? Array.isArray(got.body?.data) ? got.body.data
+        : Array.isArray(got.body?.models) ? got.body.models
+        : null
+      : null;
+    if (rows) return { listed: true, reachable: true, url, status: got.status, rows };
+    last = { url, status: got.status };
+    if (got.status === 401 || got.status === 403) {
+      return { listed: false, reachable: true, url, status: got.status, rows: [], error: `${got.status}: the endpoint rejected the key` };
+    }
+    // A missing route, or a 200 page that is not a model list, can mean the
+    // server uses the other layout. A server error or 4xx answer is final.
+    if (got.ok || got.status === 404 || got.status === 405) continue;
+    break;
+  }
+
+  if (!last) return { listed: false, reachable: false, rows: [], error: 'the endpoint did not return a model list' };
+  const { url, status } = last;
+  return {
+    listed: false,
+    reachable: true,
+    url,
+    status,
+    rows: [],
+    error: status === 200 ? 'the endpoint did not return a model list' : `${status} from ${url}`
+  };
+}
+
 /** The n_ctx a llama.cpp /props answer serves, or undefined when it has none. */
 async function propsContext(baseUrl: string, model: string, apiKey: string, fetchImpl: typeof fetch): Promise<number | undefined> {
   try {
@@ -119,43 +191,25 @@ async function propsContext(baseUrl: string, model: string, apiKey: string, fetc
     if (!got.ok) return undefined;
     return positiveInt(got.body?.default_generation_settings?.n_ctx);
   } catch {
-    // Not a llama.cpp server, or /props is disabled: the /models answer is all there is.
+    // Not a llama.cpp server, or /props is disabled: the model-listing answer is all there is.
     return undefined;
   }
 }
 
 export async function discoverModels(baseUrl: string, apiKey = '', { fetch: fetchImpl = fetch, timeoutMs = MODEL_TIMEOUT_MS }: DiscoverOptions = {}): Promise<DiscoverReply> {
-  const url = (() => {
-    try {
-      const { base } = endpointParts(baseUrl);
-      return `${base.origin}${base.pathname.replace(/\/+$/, '')}/models`;
-    } catch {
-      return '';
-    }
-  })();
-  if (!url) return { supported: false, models: [], error: 'baseUrl must be an http(s) URL', reachable: false };
-
-  let listed;
-  try {
-    listed = await fetchJson(url, apiKey, fetchImpl, timeoutMs);
-  } catch (err) {
-    return { supported: false, models: [], error: (err as Error).message, reachable: false };
-  }
-  if (!listed.ok) {
+  const listed = await probeModelList(baseUrl, apiKey, { fetch: fetchImpl, timeoutMs });
+  if (!listed.listed) {
     return {
       supported: false,
       models: [],
-      error: listed.status === 401 || listed.status === 403 ? `${listed.status}: the endpoint rejected the key` : `${listed.status} from ${url}`,
-      reachable: true,
-      status: listed.status
+      ...(listed.error ? { error: listed.error } : {}),
+      reachable: listed.reachable,
+      ...(listed.status !== undefined ? { status: listed.status } : {})
     };
   }
 
-  const hasList = Array.isArray(listed.body?.data) || Array.isArray(listed.body?.models);
-  const rows = Array.isArray(listed.body?.data) ? listed.body.data
-    : Array.isArray(listed.body?.models) ? listed.body.models : [];
   const byId = new Map<string, any>();
-  for (const row of rows.slice(0, MAX_MODELS)) {
+  for (const row of listed.rows.slice(0, MAX_MODELS)) {
     if (typeof row === 'string' && row.trim()) byId.set(row.trim(), { id: row.trim() });
     else if (row && typeof row === 'object' && typeof row.id === 'string' && row.id.trim()) byId.set(row.id.trim(), row);
   }
@@ -179,7 +233,7 @@ export async function discoverModels(baseUrl: string, apiKey = '', { fetch: fetc
       };
     });
 
-  // Some llama.cpp builds omit meta.n_ctx from /models but answer /props. Try
+  // Some llama.cpp builds omit meta.n_ctx from their model listing but answer /props. Try
   // it only where the list looks local and lacks a window: a remote provider's
   // /props would just be a 404 and must not multiply into one per model.
   const needProps = models.filter((m) => m.contextWindow === undefined && (
@@ -195,10 +249,9 @@ export async function discoverModels(baseUrl: string, apiKey = '', { fetch: fetc
   }
 
   return {
-    supported: hasList,
+    supported: true,
     models,
     reachable: true,
-    status: 200,
-    ...(hasList ? {} : { error: 'the endpoint did not return a model list' })
+    status: 200
   };
 }

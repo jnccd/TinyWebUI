@@ -1,7 +1,7 @@
 /**
  * Background model-provider health and discovery.
  *
- * The heartbeat is a GET of the endpoint's free /models listing: no chat
+ * The heartbeat is a GET of the endpoint's free model listing: no chat
  * completion is sent, so a paid provider is not charged tokens by it. The
  * first successful check after startup, after the endpoint was offline, or
  * after its listing changes runs the same Discover merge the Models page uses.
@@ -42,7 +42,7 @@ export interface ProviderWatchOptions {
   save(patch: Record<string, unknown>, by?: string): void;
   /** False when models or connectors are set in code or the deployment is frozen. */
   writable(): boolean;
-  /** Injection point for tests; the app uses /models with a short timeout. */
+  /** Injection point for tests; the app uses the model listing with a short timeout. */
   discover?(baseUrl: string, apiKey: string): Promise<DiscoverReply>;
   intervalMs?: number;
   timeoutMs?: number;
