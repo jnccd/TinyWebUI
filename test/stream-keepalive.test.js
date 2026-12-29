@@ -10,9 +10,23 @@ import { events } from '../web/src/core/sse.ts';
 function fakeResponse() {
   const res = new EventEmitter();
   res.written = [];
+  res.writableEnded = false;
+  res.destroyed = false;
   res.writeHead = () => res;
-  res.write = (chunk) => { res.written.push(chunk); return true; };
-  res.end = () => res.emit('close');
+  res.write = (chunk) => {
+    if (res.writableEnded) {
+      res.emit('error', Object.assign(new Error('write after end'), { code: 'ERR_STREAM_WRITE_AFTER_END' }));
+      return false;
+    }
+    res.written.push(chunk);
+    return true;
+  };
+  res.end = () => {
+    if (res.writableEnded) return res;
+    res.writableEnded = true;
+    res.emit('finish');
+    return res;
+  };
   return res;
 }
 
@@ -29,6 +43,18 @@ test('a watched run writes a keep-alive comment while it is quiet, and stops onc
   res.emit('close');
   t.mock.timers.tick(PING_MS * 3);
   assert.equal(res.written.length, 3, 'no writes after close');
+  assert.equal(run.subs.size, 0);
+});
+
+test('a response ended by the run stops its keep-alive without waiting for close', (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const runs = createRuns({ store: {} });
+  const run = { events: [{ type: 'chat', id: 'c' }], subs: new Set(), done: false };
+  const res = fakeResponse();
+  runs.attach(run, res, 0);
+  res.end();
+  t.mock.timers.tick(PING_MS * 3);
+  assert.equal(res.written.length, 1, 'only the initial event; no ping after the response ended');
   assert.equal(run.subs.size, 0);
 });
 

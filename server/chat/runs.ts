@@ -35,6 +35,21 @@ const RETAIN_MS = 5 * 60 * 1000;
 // open; the page reads only `data:` frames, so it never sees one.
 export const PING_MS = 20 * 1000;
 
+/**
+ * Write to a viewer without letting a response that has gone away throw into
+ * the process. Node reports a late write as an asynchronous 'error' event, so
+ * the state check here is as important as the try/catch.
+ */
+function writeToViewer(res: ServerResponse, chunk: string): boolean {
+  if (res.destroyed || res.writableEnded) return false;
+  try {
+    res.write(chunk);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The ask_user question a run is waiting on. */
 export interface PendingQuestion {
   id: string;
@@ -323,7 +338,7 @@ export function createRuns(app: RunsApp) {
     function emit(event: StreamEvent) {
       run.events.push(event);
       for (const sub of run.subs) {
-        try { sub.write(`data: ${JSON.stringify(event)}\n\n`); } catch { run.subs.delete(sub); }
+        if (!writeToViewer(sub, `data: ${JSON.stringify(event)}\n\n`)) run.subs.delete(sub);
       }
       // After a skip to the answer, don't let the final round burn more time
       // thinking either. End each later completion's reasoning once, through
@@ -540,13 +555,26 @@ export function createRuns(app: RunsApp) {
       'cache-control': 'no-store',
       connection: 'keep-alive'
     });
-    for (const ev of run.events.slice(from)) res.write(`data: ${JSON.stringify(ev)}\n\n`);
+    let ping: NodeJS.Timeout | undefined;
+    // Finish fires when our own end() completes; close fires when the client
+    // leaves. Both must stop the timer: a response ended by the run is no
+    // longer a place to send keep-alive comments. The error listener covers a
+    // late write that Node reports asynchronously rather than from write().
+    const cleanup = () => {
+      if (ping) clearInterval(ping);
+      run.subs.delete(res);
+    };
+    res.on('finish', cleanup);
+    res.on('error', cleanup);
+    res.on('close', cleanup);
+    for (const ev of run.events.slice(from)) {
+      if (!writeToViewer(res, `data: ${JSON.stringify(ev)}\n\n`)) return undefined;
+    }
     if (run.done) return res.end();
+    if (res.writableEnded || res.destroyed) return undefined;
     run.subs.add(res);
-    const ping = setInterval(() => { try { res.write(': ping\n\n'); } catch { /* closing */ } }, PING_MS);
+    ping = setInterval(() => { if (!writeToViewer(res, ': ping\n\n')) cleanup(); }, PING_MS);
     ping.unref();
-    // A viewer leaving is just a viewer leaving. The run keeps going.
-    res.on('close', () => { clearInterval(ping); run.subs.delete(res); });
     return undefined;
   }
 
